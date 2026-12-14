@@ -147,4 +147,126 @@ public final class InfoFetcher {
         for (String v : vals) if (v != null && !v.trim().isEmpty()) return v.trim();
         return "";
     }
+
+    /** One YouTube search result (flat, no formats yet). */
+    public static class SearchResult {
+        public String videoId;
+        public String title;
+        public String channel;
+        public String thumbnail;
+        public double durationSec;
+        public String url() {
+            return "https://www.youtube.com/watch?v=" + videoId;
+        }
+    }
+
+    /**
+     * YouTube search without any API key / sign-in, via yt-dlp ytsearch
+     * with flat entries (fast: metadata only, no format extraction).
+     * Blocking: call off UI thread.
+     */
+    public static List<SearchResult> searchYoutube(Context ctx, String query, int limit)
+            throws Exception {
+        Engine.ensureBlocking(ctx);
+        YoutubeDLRequest req = new YoutubeDLRequest("ytsearch" + limit + ":" + query);
+        req.addOption("--dump-single-json");
+        req.addOption("--flat-playlist");
+        req.addOption("--no-warnings");
+        req.addOption("--socket-timeout", 30);
+        req.addOption("--retries", 3);
+        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+        String out = resp.getOut() == null ? "" : resp.getOut().trim();
+        int start = out.indexOf('{');
+        if (start < 0) throw new Exception(resp.getErr());
+        JSONObject json = new JSONObject(out.substring(start));
+        List<SearchResult> results = new ArrayList<>();
+        JSONArray entries = json.optJSONArray("entries");
+        if (entries == null) return results;
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject e = entries.optJSONObject(i);
+            if (e == null) continue;
+            String id = e.optString("id", "");
+            if (id.isEmpty()) continue;
+            SearchResult r = new SearchResult();
+            r.videoId = id;
+            r.title = firstNonEmpty(e.optString("title"), "Video");
+            r.channel = firstNonEmpty(e.optString("channel"),
+                    e.optString("uploader"), "");
+            r.durationSec = e.optDouble("duration", 0);
+            JSONArray thumbs = e.optJSONArray("thumbnails");
+            if (thumbs != null && thumbs.length() > 0) {
+                // A middle thumbnail is plenty for a list row.
+                JSONObject t = thumbs.optJSONObject(
+                        Math.min(1, thumbs.length() - 1));
+                if (t != null) r.thumbnail = t.optString("url", "");
+            }
+            if (r.thumbnail == null || r.thumbnail.isEmpty()) {
+                r.thumbnail = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+            }
+            results.add(r);
+        }
+        return results;
+    }
+
+    public static String searchResultsToJson(List<SearchResult> results) {
+        JSONArray arr = new JSONArray();
+        for (SearchResult r : results) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", r.videoId);
+                o.put("title", r.title);
+                o.put("channel", r.channel);
+                o.put("thumbnail", r.thumbnail);
+                o.put("duration", r.durationSec);
+            } catch (Exception ignored) {}
+            arr.put(o);
+        }
+        return arr.toString();
+    }
+
+    public static List<SearchResult> searchResultsFromJson(String json) {
+        List<SearchResult> out = new ArrayList<>();
+        if (json == null) return out;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                SearchResult r = new SearchResult();
+                r.videoId = o.optString("id", "");
+                r.title = o.optString("title", "Video");
+                r.channel = o.optString("channel", "");
+                r.thumbnail = o.optString("thumbnail", "");
+                r.durationSec = o.optDouble("duration", 0);
+                if (!r.videoId.isEmpty()) out.add(r);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /**
+     * Direct stream URL for playing in the inbuilt player without
+     * downloading. Progressive (video+audio in one file) formats only,
+     * capped at 720p for smooth playback on mobile data. The URL expires
+     * after a while — fetch it right before playing. Blocking.
+     */
+    public static String streamUrl(Context ctx, String url) throws Exception {
+        Engine.ensureBlocking(ctx);
+        YoutubeDLRequest req = new YoutubeDLRequest(url);
+        req.addOption("-g");
+        req.addOption("-f",
+                "best[ext=mp4][height<=720][vcodec!=none][acodec!=none]"
+                        + "/best[height<=720][vcodec!=none][acodec!=none]"
+                        + "/best[vcodec!=none][acodec!=none]/best");
+        req.addOption("--no-playlist");
+        req.addOption("--no-warnings");
+        req.addOption("--socket-timeout", 30);
+        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+        String out = resp.getOut() == null ? "" : resp.getOut().trim();
+        for (String line : out.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith("http")) return t;
+        }
+        throw new Exception(resp.getErr());
+    }
 }

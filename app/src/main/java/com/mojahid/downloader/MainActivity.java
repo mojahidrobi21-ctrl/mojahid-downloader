@@ -51,13 +51,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    static final int C_BG = Color.parseColor("#0b1020");
-    static final int C_CARD = Color.parseColor("#161d33");
-    static final int C_CARD2 = Color.parseColor("#1e2745");
+    static final int C_BG = Color.parseColor("#0a0f1e");
+    static final int C_CARD = Color.parseColor("#111a30");
+    static final int C_CARD2 = Color.parseColor("#1f2c4d");
     static final int C_TEXT = Color.WHITE;
     static final int C_MUTED = Color.parseColor("#b8c0d8");
     static final int C_VIOLET = Color.parseColor("#7c3aed");
-    static final int C_CYAN = Color.parseColor("#06b6d4");
+    static final int C_CYAN = Color.parseColor("#0891b2");
     static final int C_LIME = Color.parseColor("#a3e635");
     static final int C_RED = Color.parseColor("#f87171");
 
@@ -147,10 +147,11 @@ public class MainActivity extends Activity {
         // Bottom navigation
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(Color.parseColor("#10172b"));
+        nav.setBackgroundColor(Color.parseColor("#0d1526"));
         nav.setPadding(dp(6), dp(6), dp(6), dp(8));
         addNav(nav, "home", "⌂ Home", v -> showHome());
-        addNav(nav, "library", "▶ আমার ভিডিও", v -> showLibrary());
+        addNav(nav, "youtube", "▶ YouTube", v -> showYoutube());
+        addNav(nav, "library", "▦ আমার ভিডিও", v -> showLibrary());
         addNav(nav, "downloads", "↓ Download", v -> showDownloads());
         addNav(nav, "settings", "⚙ Settings", v -> showSettings());
         root.addView(nav);
@@ -161,7 +162,14 @@ public class MainActivity extends Activity {
 
     private void addNav(LinearLayout nav, String tab, String label, View.OnClickListener click) {
         Button b = btn(label, Color.TRANSPARENT, C_MUTED);
-        b.setTextSize(13);
+        // Compact single-line: "আমার ভিডিও" must never wrap to 2 lines.
+        b.setTextSize(11.5f);
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setIncludeFontPadding(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(2), dp(9), dp(2), dp(9));
         b.setOnClickListener(click);
         navButtons.put(tab, b);
         nav.addView(b, new LinearLayout.LayoutParams(0,
@@ -175,8 +183,9 @@ public class MainActivity extends Activity {
         content.addView(view);
         for (Map.Entry<String, Button> e : navButtons.entrySet()) {
             boolean sel = e.getKey().equals(tab);
-            e.getValue().setTextColor(sel ? C_LIME : C_MUTED);
-            e.getValue().setBackground(sel ? rounded(C_CARD2, 14) : null);
+            e.getValue().setTextColor(sel ? C_TEXT : C_MUTED);
+            e.getValue().setBackground(sel
+                    ? Ui.gradient(this, new int[]{C_VIOLET, C_CYAN}, 99) : null);
         }
     }
 
@@ -204,15 +213,14 @@ public class MainActivity extends Activity {
         GradientDrawable grad = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{Color.parseColor("#4c1d95"), C_VIOLET, C_CYAN});
-        grad.setCornerRadius(dp(20));
+        grad.setCornerRadius(dp(22));
         hero.setBackground(grad);
         hero.setPadding(dp(18), dp(18), dp(18), dp(18));
-        hero.addView(tv("ভিডিও Download করুন সহজে", 20, C_TEXT, true));
-        hero.addView(tv("YouTube / Facebook / TikTok / Instagram / Telegram — "
-                + "ভিডিওতে Share চেপে \"Mojahid Downloader\" বেছে নিন, "
-                + "তারপর পছন্দের format-এ Download চাপুন। Link copy করা লাগবে না।",
+        hero.addView(tv("যেকোনো ভিডিও, এক tap-এ download", 20, C_TEXT, true));
+        hero.addView(tv("ভিডিওতে Share চেপে \"Mojahid Downloader\" বেছে নিন — "
+                + "popup-এ format আসবে, Download চাপলেই হবে। Link copy করা লাগবে না।",
                 13, Color.parseColor("#e0e7ff"), false));
-        hero.addView(tv("144p থেকে 4K • MP3 Audio • Super Fast Turbo", 12, C_LIME, true));
+        hero.addView(tv("144p থেকে 4K • MP3 audio • Turbo speed", 12, C_LIME, true));
         page.addView(hero);
 
         // 3 steps
@@ -222,55 +230,91 @@ public class MainActivity extends Activity {
         page.addView(stepCard("৩", "Format (720p / 1080p / 4K / MP3) বেছে Download চাপুন"));
 
         // Platforms
-        page.addView(sectionTitle("Platform খুলুন"));
-        String[][] platforms = {
-                {"YouTube", "https://www.youtube.com", "com.google.android.youtube"},
-                {"Facebook", "https://www.facebook.com", "com.facebook.katana"},
-                {"TikTok", "https://www.tiktok.com", "com.zhiliaoapp.musically"},
-                {"Instagram", "https://www.instagram.com", "com.instagram.android"},
-                {"Telegram", "https://web.telegram.org", "org.telegram.messenger"},
-                {"X", "https://x.com", "com.twitter.android"},
-        };
-        LinearLayout chipRow = null;
-        for (int i = 0; i < platforms.length; i++) {
-            if (i % 3 == 0) {
-                chipRow = new LinearLayout(this);
-                chipRow.setOrientation(LinearLayout.HORIZONTAL);
-                page.addView(chipRow);
-            }
-            String[] p = platforms[i];
-            Button chip = btn(p[0], C_CARD, C_TEXT);
-            chip.setOnClickListener(v -> openPlatform(p[1], p[2]));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
-            chipRow.addView(chip, lp);
-        }
-
-        // Paste backup
-        page.addView(sectionTitle("অথবা link বসান (backup)"));
-        LinearLayout pasteRow = new LinearLayout(this);
-        pasteRow.setOrientation(LinearLayout.HORIZONTAL);
-        EditText input = new EditText(this);
-        input.setHint("ভিডিওর link এখানে বসান");
-        input.setHintTextColor(C_MUTED);
-        input.setTextColor(C_TEXT);
-        input.setSingleLine(true);
-        input.setBackground(rounded(C_CARD, 14));
-        input.setPadding(dp(14), dp(12), dp(14), dp(12));
-        pasteRow.addView(input, new LinearLayout.LayoutParams(0,
+        // White pill search: keyword -> YouTube search, link -> popup
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setBackground(Ui.rounded(this, Color.WHITE, 99));
+        searchRow.setPadding(dp(6), dp(4), dp(4), dp(4));
+        EditText homeInput = new EditText(this);
+        homeInput.setHint("ভিডিওর নাম অথবা link লিখুন…");
+        homeInput.setHintTextColor(Color.parseColor("#64748b"));
+        homeInput.setTextColor(Color.parseColor("#0f172a"));
+        homeInput.setSingleLine(true);
+        homeInput.setBackgroundColor(Color.TRANSPARENT);
+        homeInput.setPadding(dp(12), dp(8), dp(6), dp(8));
+        homeInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchRow.addView(homeInput, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button go = btn("Check", C_VIOLET, C_TEXT);
-        go.setOnClickListener(v -> {
-            String url = UrlUtil.extractFirstUrl(input.getText().toString());
-            if (url == null) toast("ঠিক link বসান — link পাওয়া যায়নি।");
-            else fetchAndShow(url);
+        Button homeGo = btn("খুঁজুন", C_VIOLET, C_TEXT);
+        homeGo.setBackground(Ui.gradient(this, new int[]{C_VIOLET, C_CYAN}, 99));
+        searchRow.addView(homeGo);
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        searchLp.setMargins(0, dp(14), 0, 0);
+        page.addView(searchRow, searchLp);
+        Runnable homeSearch = () -> {
+            String q = homeInput.getText().toString().trim();
+            if (q.isEmpty()) { toast("আগে ভিডিওর নাম অথবা link লিখুন"); return; }
+            String url = UrlUtil.extractFirstUrl(q);
+            if (url != null && (q.startsWith("http") || url.length() >= q.length() - 2)) {
+                openPopup(url);
+            } else {
+                showYoutube();
+                searchYoutube(q);
+            }
+        };
+        homeGo.setOnClickListener(v -> homeSearch.run());
+        homeInput.setOnEditorActionListener((v, actionId, event) -> {
+            homeSearch.run();
+            return true;
         });
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        goLp.setMargins(dp(8), 0, 0, 0);
-        pasteRow.addView(go, goLp);
-        page.addView(pasteRow);
+
+        // Platform icon row (SnapTube style)
+        page.addView(sectionTitle("Platform"));
+        LinearLayout platformRow = new LinearLayout(this);
+        platformRow.setOrientation(LinearLayout.HORIZONTAL);
+        // label, icon, color, url, package
+        Object[][] platforms = {
+                {"YouTube", "▶", "#dc2626", "https://www.youtube.com", "com.google.android.youtube"},
+                {"Facebook", "f", "#1877f2", "https://www.facebook.com", "com.facebook.katana"},
+                {"TikTok", "♪", "#111111", "https://www.tiktok.com", "com.zhiliaoapp.musically"},
+                {"Instagram", "◎", "#c026d3", "https://www.instagram.com", "com.instagram.android"},
+                {"Telegram", "➤", "#229ed9", "https://web.telegram.org", "org.telegram.messenger"},
+        };
+        for (Object[] pf : platforms) {
+            LinearLayout cell = column();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setClickable(true);
+            TextView icon = tv((String) pf[1], 20, C_TEXT, true);
+            icon.setGravity(Gravity.CENTER);
+            icon.setBackground(Ui.roundedStroke(this,
+                    Color.parseColor((String) pf[2]), 99, C_CARD2, 1));
+            cell.addView(icon, new LinearLayout.LayoutParams(dp(52), dp(52)));
+            TextView label = tv((String) pf[0], 11, C_MUTED, false);
+            label.setSingleLine(true);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, dp(5), 0, 0);
+            cell.addView(label);
+            cell.setOnClickListener(v -> {
+                if ("YouTube".equals(pf[0])) {
+                    showYoutube();
+                } else {
+                    toast(pf[0] + "-এ ভিডিওতে Share চেপে \"Mojahid Downloader\" বেছে নিন");
+                    openPlatform((String) pf[3], (String) pf[4]);
+                }
+            });
+            platformRow.addView(cell, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        page.addView(platformRow);
+
+        // আজকের জনপ্রিয় (real ytsearch preset, cached; honest offline state)
+        page.addView(sectionTitle("আজকের জনপ্রিয়"));
+        LinearLayout popularBox = column();
+        page.addView(popularBox);
+        loadPopular(popularBox);
+
 
         // Active download shortcut
         List<Job> jobs = DownloadService.jobs(this);
@@ -325,23 +369,25 @@ public class MainActivity extends Activity {
     // ---------------- Share / link handling ----------------
 
     private void handleIntent(Intent intent) {
+        // Share/View intents normally land in PopupActivity (manifest).
+        // If one reaches here anyway, forward it to the popup sheet.
         if (intent == null) return;
         String action = intent.getAction();
-        if (Intent.ACTION_SEND.equals(action)) {
-            String type = intent.getType() == null ? "" : intent.getType();
-            if (type.startsWith("video/") || type.startsWith("audio/")) {
-                Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (stream != null) saveSharedFile(stream, type);
-                return;
-            }
-            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (text == null) text = intent.getStringExtra(Intent.EXTRA_SUBJECT);
-            String url = UrlUtil.extractFirstUrl(text);
-            if (url != null) fetchAndShow(url);
-            else toast("Share করা লেখায় কোনো link পাওয়া যায়নি।");
-        } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            fetchAndShow(intent.getData().toString());
+        if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_VIEW.equals(action)) {
+            Intent popup = new Intent(this, PopupActivity.class);
+            popup.setAction(action);
+            popup.setType(intent.getType());
+            popup.setData(intent.getData());
+            if (intent.getExtras() != null) popup.putExtras(intent.getExtras());
+            startActivity(popup);
         }
+    }
+
+    /** Premium popup format sheet over the current screen. */
+    private void openPopup(String url) {
+        Intent i = new Intent(this, PopupActivity.class);
+        i.putExtra(PopupActivity.EXTRA_URL, url);
+        startActivity(i);
     }
 
     private void saveSharedFile(Uri uri, String mime) {
@@ -517,7 +563,7 @@ public class MainActivity extends Activity {
         page.addView(friendly);
 
         Button retry = btn("আবার চেষ্টা করুন", C_VIOLET, C_TEXT);
-        retry.setOnClickListener(v -> fetchAndShow(url));
+        retry.setOnClickListener(v -> openPopup(url));
         page.addView(retry);
 
         Button copy = btn("সমস্যার তথ্য copy করুন (Muse-কে পাঠাতে)", C_CARD, C_TEXT);
@@ -543,13 +589,336 @@ public class MainActivity extends Activity {
         showScreen(scroll(page), "home");
     }
 
+
+
+    /** Home "আজকের জনপ্রিয়": real ytsearch preset, cached, honest offline. */
+    private void loadPopular(LinearLayout box) {
+        List<InfoFetcher.SearchResult> cached =
+                InfoFetcher.searchResultsFromJson(Store.popularCache());
+        boolean stale = System.currentTimeMillis() - Store.popularCacheAt()
+                > 6 * 60 * 60 * 1000L;
+        if (!cached.isEmpty()) {
+            for (InfoFetcher.SearchResult r : cached) box.addView(ytResultRow(r));
+            if (!stale) return;
+        } else {
+            box.addView(tv("জনপ্রিয় ভিডিও আনা হচ্ছে…", 13, C_MUTED, false));
+        }
+        bg.execute(() -> {
+            try {
+                List<InfoFetcher.SearchResult> results = InfoFetcher.searchYoutube(
+                        this, "বাংলাদেশ জনপ্রিয় ভিডিও", 10);
+                if (!results.isEmpty()) {
+                    Store.setPopularCache(InfoFetcher.searchResultsToJson(results));
+                }
+                ui(() -> {
+                    if (!"home".equals(currentTab)) return;
+                    box.removeAllViews();
+                    if (results.isEmpty() && cached.isEmpty()) {
+                        box.addView(popularError(box));
+                    } else {
+                        List<InfoFetcher.SearchResult> show =
+                                results.isEmpty() ? cached : results;
+                        for (InfoFetcher.SearchResult r : show) {
+                            box.addView(ytResultRow(r));
+                        }
+                    }
+                });
+            } catch (Exception e) {
+                ui(() -> {
+                    if (!"home".equals(currentTab) || !cached.isEmpty()) return;
+                    box.removeAllViews();
+                    box.addView(popularError(box));
+                });
+            }
+        });
+    }
+
+    private View popularError(LinearLayout box) {
+        LinearLayout card = column();
+        card.setBackground(rounded(C_CARD, 17));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.addView(tv("জনপ্রিয় ভিডিও আনা যায়নি — internet দেখুন। "
+                + "Search আর Share থেকে download ঠিকই চলবে।", 13, C_MUTED, false));
+        Button retry = btn("আবার চেষ্টা করুন", C_VIOLET, C_TEXT);
+        retry.setOnClickListener(v -> {
+            box.removeAllViews();
+            loadPopular(box);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(10), 0, 0);
+        card.addView(retry, lp);
+        return card;
+    }
+
+    // ---------------- YouTube section (search, no sign-in) ----------------
+
+    private LinearLayout ytResults;
+    private TextView ytStatus;
+
+    private void showYoutube() {
+        LinearLayout page = column();
+        page.addView(tv("▶ YouTube", 20, C_TEXT, true));
+        page.addView(tv("sign-in লাগবে না — খুঁজুন, চালান, Download করুন।", 12, C_MUTED, false));
+
+        // Search box
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        EditText input = new EditText(this);
+        input.setHint("ভিডিওর নাম লিখুন…");
+        input.setHintTextColor(C_MUTED);
+        input.setTextColor(C_TEXT);
+        input.setSingleLine(true);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setBackground(rounded(C_CARD, 14));
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        searchRow.addView(input, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button go = btn("🔍 খুঁজুন", Color.parseColor("#dc2626"), C_TEXT);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        goLp.setMargins(dp(8), 0, 0, 0);
+        searchRow.addView(go, goLp);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.setMargins(0, dp(12), 0, 0);
+        page.addView(searchRow, rowLp);
+
+        Runnable doSearch = () -> {
+            String q = input.getText().toString().trim();
+            if (q.isEmpty()) { toast("আগে ভিডিওর নাম লিখুন"); return; }
+            searchYoutube(q);
+        };
+        go.setOnClickListener(v -> doSearch.run());
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            doSearch.run();
+            return true;
+        });
+
+        // Category shortcut chips (preset searches; no API key needed)
+        page.addView(sectionTitle("তাড়াতাড়ি খুঁজুন"));
+        String[][] cats = {
+                {"সব", "বাংলাদেশ জনপ্রিয় ভিডিও"},
+                {"🎵 গান", "বাংলা গান"},
+                {"🕌 ওয়াজ", "বাংলা ওয়াজ"},
+                {"📰 খবর", "বাংলাদেশ খবর"},
+                {"🎬 সিনেমা", "বাংলা সিনেমা"},
+                {"⚽ খেলা", "ক্রিকেট খেলা"},
+        };
+        LinearLayout chipRow = null;
+        for (int i = 0; i < cats.length; i++) {
+            if (i % 3 == 0) {
+                chipRow = new LinearLayout(this);
+                chipRow.setOrientation(LinearLayout.HORIZONTAL);
+                page.addView(chipRow);
+            }
+            String[] c = cats[i];
+            Button chip = btn(c[0], C_CARD, C_TEXT);
+            chip.setTextSize(12.5f);
+            chip.setSingleLine(true);
+            chip.setOnClickListener(v -> {
+                input.setText(c[1]);
+                searchYoutube(c[1]);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            chipRow.addView(chip, lp);
+        }
+
+        // Recent searches
+        List<String> recent = Store.recentSearches();
+        if (!recent.isEmpty()) {
+            page.addView(sectionTitle("আগে খুঁজেছেন"));
+            LinearLayout recentRow = null;
+            for (int i = 0; i < recent.size(); i++) {
+                if (i % 2 == 0) {
+                    recentRow = new LinearLayout(this);
+                    recentRow.setOrientation(LinearLayout.HORIZONTAL);
+                    page.addView(recentRow);
+                }
+                String q = recent.get(i);
+                Button chip = btn("↺ " + q, C_CARD2, C_MUTED);
+                chip.setTextSize(12);
+                chip.setSingleLine(true);
+                chip.setEllipsize(TextUtils.TruncateAt.END);
+                chip.setOnClickListener(v -> {
+                    input.setText(q);
+                    searchYoutube(q);
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                recentRow.addView(chip, lp);
+            }
+        }
+
+        page.addView(sectionTitle("ফলাফল"));
+        ytStatus = tv("উপরে নাম লিখে খুঁজুন, অথবা গান/ওয়াজ/খবর chip চাপুন।",
+                13, C_MUTED, false);
+        page.addView(ytStatus);
+        ytResults = column();
+        page.addView(ytResults);
+
+        // Honest sign-in note (Google blocks sign-in inside other apps)
+        TextView note = tv("ℹ Google/YouTube sign-in এই app-এ করা যাবে না — "
+                + "Google নিজেই অন্য app-এর ভিতরে sign-in বন্ধ রেখেছে, আর "
+                + "password দেওয়াও নিরাপদ নয়। তাই subscription list আসবে না। "
+                + "তবে sign-in ছাড়াই search, ভিডিও চালানো আর download — সব চলবে।",
+                12, C_MUTED, false);
+        note.setBackground(rounded(C_CARD, 14));
+        note.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteLp.setMargins(0, dp(16), 0, 0);
+        page.addView(note, noteLp);
+
+        showScreen(scroll(page), "youtube");
+    }
+
+    private void searchYoutube(String query) {
+        Store.addRecentSearch(query);
+        if (ytStatus != null) ytStatus.setText("\"" + query + "\" খোঁজা হচ্ছে…");
+        if (ytResults != null) ytResults.removeAllViews();
+        bg.execute(() -> {
+            try {
+                List<InfoFetcher.SearchResult> results =
+                        InfoFetcher.searchYoutube(this, query, 20);
+                ui(() -> {
+                    if (!"youtube".equals(currentTab) || ytResults == null) return;
+                    ytStatus.setText(results.isEmpty()
+                            ? "কিছু পাওয়া যায়নি। অন্য নাম দিয়ে খুঁজুন।"
+                            : results.size() + "টা ভিডিও পাওয়া গেছে");
+                    ytResults.removeAllViews();
+                    for (InfoFetcher.SearchResult r : results) {
+                        ytResults.addView(ytResultRow(r));
+                    }
+                });
+            } catch (Exception e) {
+                String raw = String.valueOf(e.getMessage());
+                ui(() -> {
+                    if (ytStatus != null) ytStatus.setText(Errors.friendly(raw));
+                });
+            }
+        });
+    }
+
+    private View ytResultRow(InfoFetcher.SearchResult r) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBackground(rounded(C_CARD, 16));
+        row.setPadding(dp(10), dp(10), dp(10), dp(10));
+        row.setClickable(true);
+        row.setOnClickListener(v -> openPopup(r.url()));
+
+        FrameLayout thumbWrap = new FrameLayout(this);
+        ImageView thumb = new ImageView(this);
+        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumb.setBackground(rounded(C_CARD2, 12));
+        thumbWrap.addView(thumb, new FrameLayout.LayoutParams(dp(112), dp(64)));
+        if (r.durationSec > 0) {
+            TextView dur = tv(FormatUtil.humanDuration(r.durationSec), 10, C_TEXT, true);
+            dur.setBackground(rounded(Color.argb(190, 0, 0, 0), 6));
+            dur.setPadding(dp(5), dp(1), dp(5), dp(1));
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.gravity = Gravity.BOTTOM | Gravity.END;
+            dlp.setMargins(0, 0, dp(4), dp(4));
+            thumbWrap.addView(dur, dlp);
+        }
+        row.addView(thumbWrap);
+        loadThumbnail(r.thumbnail, thumb);
+
+        LinearLayout texts = column();
+        texts.setPadding(dp(12), 0, 0, 0);
+        TextView name = tv(r.title, 13, C_TEXT, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(name);
+        if (!TextUtils.isEmpty(r.channel)) {
+            texts.addView(tv(r.channel, 11, C_MUTED, false));
+        }
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button play = btn("▶ চালান", Color.parseColor("#dc2626"), C_TEXT);
+        play.setTextSize(12);
+        play.setOnClickListener(v -> streamPlay(r));
+        actions.addView(play);
+        Button dl = btn("↓ Download", C_VIOLET, C_TEXT);
+        dl.setTextSize(12);
+        dl.setOnClickListener(v -> openPopup(r.url()));
+        actions.addView(dl);
+        texts.addView(actions);
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(4), 0, dp(4));
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    /** Stream-play a YouTube result in the inbuilt player (no download). */
+    private void streamPlay(InfoFetcher.SearchResult r) {
+        toast("ভিডিও চালু হচ্ছে…");
+        bg.execute(() -> {
+            try {
+                String stream = InfoFetcher.streamUrl(this, r.url());
+                ui(() -> {
+                    java.util.ArrayList<String> uris = new java.util.ArrayList<>();
+                    uris.add(stream);
+                    java.util.ArrayList<String> titles = new java.util.ArrayList<>();
+                    titles.add(r.title);
+                    java.util.ArrayList<String> thumbs = new java.util.ArrayList<>();
+                    thumbs.add(r.thumbnail == null ? "" : r.thumbnail);
+                    Intent i = new Intent(this, PlayerActivity.class);
+                    i.putStringArrayListExtra(PlayerActivity.EXTRA_URIS, uris);
+                    i.putStringArrayListExtra(PlayerActivity.EXTRA_TITLES, titles);
+                    i.putStringArrayListExtra(PlayerActivity.EXTRA_THUMBS, thumbs);
+                    i.putExtra(PlayerActivity.EXTRA_INDEX, 0);
+                    i.putExtra(PlayerActivity.EXTRA_AUDIO, false);
+                    startActivity(i);
+                });
+            } catch (Exception e) {
+                String raw = String.valueOf(e.getMessage());
+                ui(() -> toast("চালানো যায়নি: " + Errors.friendly(raw)
+                        + " Download করে দেখুন।"));
+            }
+        });
+    }
+
     // ---------------- Library (আমার ভিডিও) ----------------
+
+    private String libraryFilter = "all"; // all | video | audio
 
     private void showLibrary() {
         LinearLayout page = column();
-        page.addView(tv("আমার ভিডিও", 20, C_TEXT, true));
+        page.addView(tv("▦ আমার ভিডিও", 20, C_TEXT, true));
         TextView info = tv("তথ্য আনা হচ্ছে…", 12, C_MUTED, false);
         page.addView(info);
+
+        // Filter chips: সব / Video / Audio
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] filters = {{"সব", "all"}, {"🎬 Video", "video"}, {"🎵 Audio", "audio"}};
+        for (String[] f : filters) {
+            boolean sel = f[1].equals(libraryFilter);
+            Button chip = btn(f[0], sel ? C_VIOLET : C_CARD, C_TEXT);
+            if (sel) chip.setBackground(Ui.gradient(this, new int[]{C_VIOLET, C_CYAN}, 99));
+            chip.setTextSize(12.5f);
+            chip.setSingleLine(true);
+            chip.setOnClickListener(v -> {
+                libraryFilter = f[1];
+                showLibrary();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(3), dp(10), dp(3), dp(4));
+            chips.addView(chip, lp);
+        }
+        page.addView(chips);
+
         LinearLayout list = column();
         page.addView(list);
         showScreen(scroll(page), "library");
@@ -563,12 +932,20 @@ public class MainActivity extends Activity {
                 info.setText(items.size() + "টা file • মোট " + FormatUtil.humanSize(total)
                         + " • Downloads/" + Saver.FOLDER);
                 list.removeAllViews();
-                if (items.isEmpty()) {
-                    TextView empty = tv("এখনো কোনো ভিডিও download হয়নি।\n\n"
+                List<Library.Item> shown = new java.util.ArrayList<>();
+                for (Library.Item it : items) {
+                    if ("video".equals(libraryFilter) && it.isAudio) continue;
+                    if ("audio".equals(libraryFilter) && !it.isAudio) continue;
+                    shown.add(it);
+                }
+                if (shown.isEmpty()) {
+                    TextView empty = tv(items.isEmpty()
+                            ? "এখনো কোনো ভিডিও download হয়নি।\n\n"
                             + "YouTube/Facebook/TikTok-এ ভিডিওতে Share চেপে "
-                            + "\"Mojahid Downloader\" বেছে নিন — download শেষ হলে ভিডিও এখানেই থাকবে।",
+                            + "\"Mojahid Downloader\" বেছে নিন — download শেষ হলে ভিডিও এখানেই থাকবে।"
+                            : "এই section-এ এখনো কিছু নেই।",
                             14, C_MUTED, false);
-                    empty.setBackground(rounded(C_CARD, 16));
+                    empty.setBackground(rounded(C_CARD, 17));
                     empty.setPadding(dp(16), dp(16), dp(16), dp(16));
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -577,58 +954,83 @@ public class MainActivity extends Activity {
                     list.addView(empty, lp);
                     return;
                 }
-                for (Library.Item item : items) list.addView(libraryRow(item));
+                // 2-column grid
+                LinearLayout gridRow = null;
+                for (int i = 0; i < shown.size(); i++) {
+                    if (i % 2 == 0) {
+                        gridRow = new LinearLayout(this);
+                        gridRow.setOrientation(LinearLayout.HORIZONTAL);
+                        list.addView(gridRow);
+                    }
+                    View card = libraryCard(shown.get(i));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    lp.setMargins(dp(3), dp(4), dp(3), dp(4));
+                    gridRow.addView(card, lp);
+                }
+                if (shown.size() % 2 == 1 && gridRow != null) {
+                    View spacer = new View(this);
+                    gridRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+                }
             });
         });
     }
 
-    private View libraryRow(Library.Item item) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setBackground(rounded(C_CARD, 16));
-        row.setPadding(dp(10), dp(10), dp(10), dp(10));
+    private View libraryCard(Library.Item item) {
+        LinearLayout card = column();
+        card.setBackground(Ui.roundedStroke(this, C_CARD, 17, C_CARD2, 1));
+        card.setPadding(dp(8), dp(8), dp(8), dp(10));
+        card.setClickable(true);
+        card.setOnClickListener(v -> playItem(item));
 
+        FrameLayout thumbWrap = new FrameLayout(this);
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         thumb.setBackground(rounded(C_CARD2, 12));
-        row.addView(thumb, new LinearLayout.LayoutParams(dp(96), dp(64)));
+        thumbWrap.addView(thumb, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(92)));
+        TextView playBadge = tv("▶", 13, C_TEXT, true);
+        playBadge.setGravity(Gravity.CENTER);
+        playBadge.setBackground(Ui.rounded(this, Color.argb(170, 0, 0, 0), 99));
+        FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(dp(34), dp(34));
+        pbLp.gravity = Gravity.CENTER;
+        thumbWrap.addView(playBadge, pbLp);
+        card.addView(thumbWrap);
         loadLibraryThumb(item, thumb);
 
-        LinearLayout texts = column();
-        texts.setPadding(dp(12), 0, 0, 0);
-        TextView name = tv(item.name, 13, C_TEXT, true);
+        TextView name = tv(item.name, 12.5f, C_TEXT, true);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(name);
-        String date = new SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
-                .format(new Date(item.dateAdded * 1000));
-        texts.addView(tv((item.isAudio ? "Audio" : "Video") + " • " + item.ext().toUpperCase()
-                + " • " + FormatUtil.humanSize(item.size) + " • " + date, 11, C_MUTED, false));
+        name.setPadding(0, dp(8), 0, 0);
+        card.addView(name);
+        card.addView(tv(item.ext().toUpperCase() + " • "
+                + FormatUtil.humanSize(item.size), 11, C_MUTED, false));
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button play = btn("▶ চালান", C_VIOLET, C_TEXT);
-        play.setTextSize(12);
-        play.setOnClickListener(v -> playItem(item));
-        actions.addView(play);
         Button share = btn("Share", C_CARD2, C_TEXT);
-        share.setTextSize(12);
+        share.setTextSize(11.5f);
+        share.setSingleLine(true);
+        share.setPadding(dp(6), dp(6), dp(6), dp(6));
         share.setOnClickListener(v -> shareItem(item));
-        actions.addView(share);
-        Button del = btn("মুছুন", C_CARD2, C_RED);
-        del.setTextSize(12);
-        del.setOnClickListener(v -> confirmDelete(item));
-        actions.addView(del);
-        texts.addView(actions);
-
-        row.addView(texts, new LinearLayout.LayoutParams(0,
+        actions.addView(share, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        Button del = btn("মুছুন", C_CARD2, C_RED);
+        del.setTextSize(11.5f);
+        del.setSingleLine(true);
+        del.setPadding(dp(6), dp(6), dp(6), dp(6));
+        del.setOnClickListener(v -> confirmDelete(item));
+        LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        delLp.setMargins(dp(6), 0, 0, 0);
+        actions.addView(del, delLp);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(4), 0, dp(4));
-        row.setLayoutParams(lp);
-        return row;
+        actLp.setMargins(0, dp(8), 0, 0);
+        card.addView(actions, actLp);
+        return card;
     }
+
 
     private void loadLibraryThumb(Library.Item item, ImageView view) {
         if (item.isAudio) {
@@ -663,9 +1065,12 @@ public class MainActivity extends Activity {
             titles.add(items.get(i).name);
             if (items.get(i).uri.equals(item.uri)) index = i;
         }
+        java.util.ArrayList<String> thumbs = new java.util.ArrayList<>();
+        for (int k = 0; k < uris.size(); k++) thumbs.add("");
         Intent i = new Intent(this, PlayerActivity.class);
         i.putStringArrayListExtra(PlayerActivity.EXTRA_URIS, uris);
         i.putStringArrayListExtra(PlayerActivity.EXTRA_TITLES, titles);
+        i.putStringArrayListExtra(PlayerActivity.EXTRA_THUMBS, thumbs);
         i.putExtra(PlayerActivity.EXTRA_INDEX, index);
         i.putExtra(PlayerActivity.EXTRA_AUDIO, item.isAudio);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -734,6 +1139,7 @@ public class MainActivity extends Activity {
         page.addView(tv("Download", 20, C_TEXT, true));
         page.addView(tv("একটা করে download হয়, বাকিগুলো line-এ থাকে। "
                 + "App বন্ধ করলেও download চলতে থাকে।", 12, C_MUTED, false));
+        page.addView(sectionTitle("চলমান ও শেষ হওয়া download"));
         downloadsList = column();
         page.addView(downloadsList);
         Button clear = btn("শেষ হওয়া গুলো পরিষ্কার করুন", C_CARD, C_MUTED);
@@ -774,14 +1180,34 @@ public class MainActivity extends Activity {
             downloadsList.addView(empty, lp);
             return;
         }
-        for (int i = jobs.size() - 1; i >= 0; i--) {
-            downloadsList.addView(jobRow(jobs.get(i)));
+        // Sections: চলমান (active) / লাইনে আছে (queue) / শেষ হয়েছে (done+failed)
+        List<Job> active = new java.util.ArrayList<>();
+        List<Job> queued = new java.util.ArrayList<>();
+        List<Job> finished = new java.util.ArrayList<>();
+        for (Job j : jobs) {
+            if (Job.RUNNING.equals(j.status) || Job.PAUSED.equals(j.status)) active.add(j);
+            else if (Job.QUEUED.equals(j.status)) queued.add(j);
+            else finished.add(j);
+        }
+        if (!active.isEmpty()) {
+            downloadsList.addView(sectionTitle("⬇ চলমান download"));
+            for (Job j : active) downloadsList.addView(jobRow(j));
+        }
+        if (!queued.isEmpty()) {
+            downloadsList.addView(sectionTitle("লাইনে আছে"));
+            for (Job j : queued) downloadsList.addView(jobRow(j));
+        }
+        if (!finished.isEmpty()) {
+            downloadsList.addView(sectionTitle("শেষ হয়েছে"));
+            for (int i = finished.size() - 1; i >= 0; i--) {
+                downloadsList.addView(jobRow(finished.get(i)));
+            }
         }
     }
 
     private View jobRow(Job job) {
         LinearLayout card = column();
-        card.setBackground(rounded(C_CARD, 16));
+        card.setBackground(Ui.roundedStroke(this, C_CARD, 17, C_CARD2, 1));
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         TextView title = tv(job.title == null ? "Video" : job.title, 14, C_TEXT, true);
@@ -802,6 +1228,11 @@ public class MainActivity extends Activity {
         sub.append(job.formatLabel).append(" • ").append(statusBn);
         if (Job.RUNNING.equals(job.status) || Job.PAUSED.equals(job.status)) {
             sub.append(" • ").append(String.format(Locale.US, "%.0f%%", job.progress));
+            if (job.expectedSize > 0) {
+                long doneBytes = (long) (job.expectedSize * job.progress / 100.0);
+                sub.append(" • ").append(FormatUtil.humanSize(doneBytes))
+                        .append(" / ").append(FormatUtil.humanSize(job.expectedSize));
+            }
             if (job.speedBps > 0) sub.append(" • ").append(FormatUtil.humanSpeed(job.speedBps));
             if (job.etaSec > 0 && Job.RUNNING.equals(job.status))
                 sub.append(" • বাকি ").append(FormatUtil.humanDuration(job.etaSec));
@@ -809,7 +1240,7 @@ public class MainActivity extends Activity {
         if (Job.DONE.equals(job.status) && job.savedSize > 0)
             sub.append(" • ").append(FormatUtil.humanSize(job.savedSize));
         card.addView(tv(sub.toString(), 12,
-                Job.DONE.equals(job.status) ? C_LIME
+                Job.DONE.equals(job.status) || Job.RUNNING.equals(job.status) ? C_LIME
                         : Job.FAILED.equals(job.status) ? C_RED : C_MUTED, false));
 
         if (job.isActive() || Job.PAUSED.equals(job.status)) {
@@ -817,6 +1248,19 @@ public class MainActivity extends Activity {
                     android.R.attr.progressBarStyleHorizontal);
             bar.setMax(100);
             bar.setProgress((int) job.progress);
+            // Gradient violet -> cyan progress (approved demo)
+            android.graphics.drawable.GradientDrawable fill =
+                    Ui.gradient(this, new int[]{C_VIOLET, C_CYAN, C_LIME}, 99);
+            android.graphics.drawable.ClipDrawable clip =
+                    new android.graphics.drawable.ClipDrawable(fill,
+                            Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL);
+            android.graphics.drawable.LayerDrawable layers =
+                    new android.graphics.drawable.LayerDrawable(
+                            new android.graphics.drawable.Drawable[]{
+                                    Ui.rounded(this, C_CARD2, 99), clip});
+            layers.setId(0, android.R.id.background);
+            layers.setId(1, android.R.id.progress);
+            bar.setProgressDrawable(layers);
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
             barLp.setMargins(0, dp(8), 0, dp(4));
@@ -888,7 +1332,7 @@ public class MainActivity extends Activity {
         LinearLayout page = column();
         page.addView(tv("Settings", 20, C_TEXT, true));
 
-        page.addView(sectionTitle("Turbo speed (একসাথে কয়টা connection)"));
+        page.addView(sectionTitle("⚡ Turbo speed"));
         page.addView(tv("বেশি connection = বেশি speed, তবে দুর্বল net-এ ৮-ই ভালো। "
                 + "App নিজে কোনো speed limit রাখে না।", 12, C_MUTED, false));
         LinearLayout turboRow = new LinearLayout(this);
@@ -908,11 +1352,52 @@ public class MainActivity extends Activity {
         }
         page.addView(turboRow);
 
+        page.addView(sectionTitle("🔒 Screen বন্ধ হলেও audio চলবে"));
+        page.addView(tv("ভিডিও চালিয়ে phone-এর screen lock করে ফেললেও audio "
+                + "চলতে থাকবে, lock screen থেকেই pause/play করা যাবে।", 12, C_MUTED, false));
+        Button bgAudioBtn = btn(Store.backgroundAudio()
+                ? "✓ চালু আছে (screen বন্ধ হলেও audio চলবে)"
+                : "✗ বন্ধ আছে (screen বন্ধ হলে থামবে)",
+                Store.backgroundAudio() ? C_VIOLET : C_CARD, C_TEXT);
+        bgAudioBtn.setOnClickListener(v -> {
+            Store.setBackgroundAudio(!Store.backgroundAudio());
+            toast(Store.backgroundAudio()
+                    ? "চালু হলো — screen lock করলেও audio চলবে"
+                    : "বন্ধ হলো — screen বন্ধ হলে audio থামবে");
+            showSettings();
+        });
+        LinearLayout.LayoutParams bgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bgLp.setMargins(0, dp(8), 0, 0);
+        page.addView(bgAudioBtn, bgLp);
+        page.addView(tv("যদি তবুও মাঝপথে থেমে যায়, phone-এর Settings → Apps → "
+                + "Mojahid Downloader → Battery-তে গিয়ে \"Unrestricted\" / "
+                + "\"কোনো বাধা নয়\" বেছে দিন। কিছু phone battery বাঁচাতে "
+                + "পিছনের app বন্ধ করে দেয়।", 12, C_MUTED, false));
+
+        page.addView(sectionTitle("🪟 Floating video"));
+        page.addView(tv("ভিডিও চালিয়ে অন্য app-এ গেলে কোণায় ছোট window-তে "
+                + "ভিডিও চলতে থাকবে।", 12, C_MUTED, false));
+        Button floatBtn = btn(Store.floatingVideo()
+                ? "✓ চালু আছে (floating window আসবে)"
+                : "✗ বন্ধ আছে",
+                Store.floatingVideo() ? C_VIOLET : C_CARD, C_TEXT);
+        floatBtn.setOnClickListener(v -> {
+            Store.setFloatingVideo(!Store.floatingVideo());
+            toast(Store.floatingVideo() ? "Floating video চালু হলো"
+                    : "Floating video বন্ধ হলো");
+            showSettings();
+        });
+        LinearLayout.LayoutParams floatLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        floatLp.setMargins(0, dp(8), 0, 0);
+        page.addView(floatBtn, floatLp);
+
         page.addView(sectionTitle("কোথায় save হয়"));
         page.addView(tv("Phone-এর Downloads/" + Saver.FOLDER + " folder-এ। "
                 + "App-এর \"আমার ভিডিও\" tab-এও সব দেখা যায়।", 13, C_MUTED, false));
 
-        page.addView(sectionTitle("App update"));
+        page.addView(sectionTitle("⟳ App Update"));
         page.addView(tv("এখনকার version: " + Updater.currentVersionName(this)
                 + " (v" + Updater.currentVersionCode(this) + ")", 13, C_MUTED, false));
         Button updateBtn = btn("⟳ Update check করুন", C_VIOLET, C_TEXT);
@@ -922,7 +1407,7 @@ public class MainActivity extends Activity {
         upLp.setMargins(0, dp(8), 0, 0);
         page.addView(updateBtn, upLp);
 
-        page.addView(sectionTitle("Download engine update"));
+        page.addView(sectionTitle("🛠 Download engine update"));
         TextView engineInfo = tv("Engine (yt-dlp): " + Engine.version(this)
                 + "\nকোনো platform হঠাৎ কাজ না করলে engine update করে দেখুন। "
                 + "এটা app update থেকে আলাদা।", 13, C_MUTED, false);
@@ -934,11 +1419,14 @@ public class MainActivity extends Activity {
         engLp.setMargins(0, dp(8), 0, 0);
         page.addView(engineBtn, engLp);
 
-        page.addView(sectionTitle("সম্পর্কে (About)"));
+        page.addView(sectionTitle("👤 Developer: Mujahid"));
         page.addView(tv("Mojahid Downloader\nDeveloper: Mujahid\n\n"
                 + "নিজের ভিডিও, অনুমতি আছে এমন ভিডিও, আর public ভিডিও download-এর জন্য। "
                 + "Private / lock করা (DRM) ভিডিও download হবে না। "
-                + "App কখনো আপনার কোনো password চাইবে না।", 13, C_MUTED, false));
+                + "App কখনো আপনার কোনো password চাইবে না।\n\n"
+                + "Google/YouTube sign-in এই app-এ নেই — Google অন্য app-এর "
+                + "ভিতরে sign-in বন্ধ রেখেছে। Sign-in ছাড়াই YouTube section-এ "
+                + "search, চালানো আর download চলবে।", 13, C_MUTED, false));
 
         showScreen(scroll(page), "settings");
     }
@@ -1139,7 +1627,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private TextView tv(String text, int sp, int color, boolean bold) {
+    private TextView tv(String text, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(sp);

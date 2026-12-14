@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.util.Base64;
 
 import org.json.JSONObject;
 
@@ -18,13 +17,21 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.json.JSONArray;
 
 /**
  * In-app auto-update via GitHub, same system as Router Control.
  * Source: raw.githubusercontent.com/mojahidrobi21-ctrl/mojahid-downloader/main/version.json
- *   {versionCode, versionName, apk_url, apk_b64_url, notes_bn}
- * Supports a direct .apk URL and a base64-text APK (streaming decode).
- * Fails gracefully (Bengali) while the repo does not exist yet.
+ *   {versionCode, versionName, apk_url, apk_b64_url, apk_parts, apk_sha256,
+ *    apk_size, notes_bn}
+ * Supports a direct .apk URL, a base64-text APK, and split base64 parts
+ * (apk_parts: [urls...], each <=10MB so GitHub accepts them; downloaded in
+ * order, stream-decoded into one APK, SHA-256 verified).
  */
 public final class Updater {
     private Updater() {}
@@ -38,6 +45,9 @@ public final class Updater {
         public String versionName = "";
         public String apkUrl = "";
         public String apkB64Url = "";
+        public List<String> apkParts = new ArrayList<>();
+        public String apkSha256 = "";
+        public long apkSize = 0;
         public String notesBn = "";
         public boolean updateAvailable;
     }
@@ -112,9 +122,19 @@ public final class Updater {
         info.versionName = json.optString("versionName", "");
         info.apkUrl = json.optString("apk_url", "");
         info.apkB64Url = json.optString("apk_b64_url", "");
+        JSONArray parts = json.optJSONArray("apk_parts");
+        if (parts != null) {
+            for (int i = 0; i < parts.length(); i++) {
+                String u = parts.optString(i, "");
+                if (!u.isEmpty()) info.apkParts.add(u);
+            }
+        }
+        info.apkSha256 = json.optString("apk_sha256", "");
+        info.apkSize = json.optLong("apk_size", 0);
         info.notesBn = json.optString("notes_bn", "");
         info.updateAvailable = info.versionCode > currentVersionCode(ctx)
-                && (!info.apkUrl.isEmpty() || !info.apkB64Url.isEmpty());
+                && (PartsUtil.isValidParts(info.apkParts)
+                    || !info.apkUrl.isEmpty() || !info.apkB64Url.isEmpty());
         return info;
     }
 
@@ -129,40 +149,38 @@ public final class Updater {
         File dest = new File(dir, "MojahidDownloader-update.apk");
         File tmp = new File(dir, "update.part");
 
-        boolean useB64 = info.apkUrl.isEmpty() && !info.apkB64Url.isEmpty();
-        String url = useB64 ? info.apkB64Url : info.apkUrl;
-        if (url.isEmpty()) throw new Exception("Update file-এর link পাওয়া যায়নি।");
-
-        HttpURLConnection conn = open(url);
-        int code = conn.getResponseCode();
-        if (code != 200) throw new Exception("Update download হয়নি (HTTP " + code + ")।");
-        long contentLength = conn.getContentLengthLong();
-        final long total = (useB64 && contentLength > 0) ? contentLength * 3 / 4 : contentLength;
-
-        long written = 0;
-        long start = System.currentTimeMillis();
-        try (InputStream in = conn.getInputStream();
-             OutputStream out = new FileOutputStream(tmp)) {
-            if (useB64) {
-                written = decodeBase64Stream(in, out, (done) -> {
-                    if (progress != null)
-                        progress.onProgress(done, total, speed(done, start));
-                });
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        long written;
+        long startMs = System.currentTimeMillis();
+        try (OutputStream fileOut = new FileOutputStream(tmp);
+             DigestOutputStream out = new DigestOutputStream(fileOut, digest)) {
+            if (PartsUtil.isValidParts(info.apkParts)) {
+                written = downloadParts(info, out, progress, startMs);
+            } else if (!info.apkUrl.isEmpty()) {
+                written = downloadDirect(info.apkUrl, out, progress, startMs);
+            } else if (!info.apkB64Url.isEmpty()) {
+                written = downloadB64(info.apkB64Url, out, progress, startMs);
             } else {
-                byte[] buf = new byte[128 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    written += n;
-                    if (progress != null)
-                        progress.onProgress(written, total, speed(written, start));
-                }
+                throw new Exception("Update file-এর link পাওয়া যায়নি।");
             }
+            out.flush();
         }
 
         if (written < 1024 * 1024) {
             tmp.delete();
             throw new Exception("Update file-টা ঠিকমতো নামেনি। আবার চেষ্টা করুন।");
+        }
+        // SHA-256 check (when version.json provides it): catches any
+        // corrupted/truncated part before we even look at the APK.
+        String actualSha = PartsUtil.toHex(digest.digest());
+        if (!PartsUtil.sha256Matches(info.apkSha256, actualSha)) {
+            tmp.delete();
+            throw new Exception("Update file-টা মিলছে না (file নষ্ট হয়েছে)। "
+                    + "আবার চেষ্টা করুন।");
+        }
+        if (info.apkSize > 0 && written != info.apkSize) {
+            tmp.delete();
+            throw new Exception("Update file-টা পুরোপুরি নামেনি। আবার চেষ্টা করুন।");
         }
         // Verify: must be this app, and newer than the installed version.
         PackageInfo archive = ctx.getPackageManager()
@@ -182,42 +200,87 @@ public final class Updater {
         return dest;
     }
 
-    private interface ByteCounter { void onBytes(long total); }
-
-    /** Streaming base64 decode: constant memory regardless of APK size. */
-    static long decodeBase64Stream(InputStream in, OutputStream out, ByteCounter counter)
-            throws Exception {
-        // Read text, keep only base64 chars, decode in 4-char aligned blocks.
-        StringBuilder pending = new StringBuilder();
-        byte[] buf = new byte[64 * 1024];
-        long written = 0;
-        int n;
-        while ((n = in.read(buf)) > 0) {
-            for (int i = 0; i < n; i++) {
-                char c = (char) (buf[i] & 0xFF);
-                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-                        || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=') {
-                    pending.append(c);
+    /** Split base64 parts, in order, one streaming decoder across all parts. */
+    private static long downloadParts(Info info, OutputStream out,
+                                      Progress progress, long startMs) throws Exception {
+        // Overall total for %: apk_size if known, else HEAD each part.
+        long total = info.apkSize;
+        if (total <= 0) {
+            long b64Total = 0;
+            for (String partUrl : info.apkParts) {
+                try {
+                    HttpURLConnection head = open(partUrl);
+                    head.setRequestMethod("HEAD");
+                    if (head.getResponseCode() == 200
+                            && head.getContentLengthLong() > 0) {
+                        b64Total += head.getContentLengthLong();
+                    }
+                    head.disconnect();
+                } catch (Exception ignored) {}
+            }
+            total = PartsUtil.estimateDecodedSize(b64Total);
+        }
+        final long totalFinal = total;
+        PartsUtil.Decoder decoder = new PartsUtil.Decoder();
+        byte[] buf = new byte[128 * 1024];
+        for (int i = 0; i < info.apkParts.size(); i++) {
+            HttpURLConnection conn = open(info.apkParts.get(i));
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                throw new Exception("Update-এর " + (i + 1) + " নম্বর অংশ নামেনি (HTTP "
+                        + code + ")। আবার চেষ্টা করুন।");
+            }
+            try (InputStream in = conn.getInputStream()) {
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    decoder.feed(buf, 0, n, out);
+                    if (progress != null) {
+                        progress.onProgress(decoder.written(), totalFinal,
+                                speed(decoder.written(), startMs));
+                    }
                 }
             }
-            int usable = pending.length() / 4 * 4;
-            // Keep the final block for the end (it may contain '=' padding).
-            if (usable > 4) usable -= 4;
-            if (usable > 0) {
-                byte[] decoded = Base64.decode(pending.substring(0, usable), Base64.DEFAULT);
-                out.write(decoded);
-                written += decoded.length;
-                pending.delete(0, usable);
-                if (counter != null) counter.onBytes(written);
+        }
+        decoder.finish(out);
+        if (progress != null) {
+            progress.onProgress(decoder.written(), totalFinal,
+                    speed(decoder.written(), startMs));
+        }
+        return decoder.written();
+    }
+
+    private static long downloadDirect(String url, OutputStream out,
+                                       Progress progress, long startMs) throws Exception {
+        HttpURLConnection conn = open(url);
+        int code = conn.getResponseCode();
+        if (code != 200) throw new Exception("Update download হয়নি (HTTP " + code + ")।");
+        long total = conn.getContentLengthLong();
+        long written = 0;
+        byte[] buf = new byte[128 * 1024];
+        try (InputStream in = conn.getInputStream()) {
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                written += n;
+                if (progress != null)
+                    progress.onProgress(written, total, speed(written, startMs));
             }
         }
-        if (pending.length() > 0) {
-            byte[] decoded = Base64.decode(pending.toString(), Base64.DEFAULT);
-            out.write(decoded);
-            written += decoded.length;
-            if (counter != null) counter.onBytes(written);
-        }
         return written;
+    }
+
+    private static long downloadB64(String url, OutputStream out,
+                                    Progress progress, long startMs) throws Exception {
+        HttpURLConnection conn = open(url);
+        int code = conn.getResponseCode();
+        if (code != 200) throw new Exception("Update download হয়নি (HTTP " + code + ")।");
+        long total = PartsUtil.estimateDecodedSize(conn.getContentLengthLong());
+        try (InputStream in = conn.getInputStream()) {
+            return PartsUtil.decodeStream(in, out, (done) -> {
+                if (progress != null)
+                    progress.onProgress(done, total, speed(done, startMs));
+            });
+        }
     }
 
     private static long speed(long bytes, long startMs) {

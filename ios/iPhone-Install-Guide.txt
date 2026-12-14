@@ -1,0 +1,67 @@
+Mojahid Downloader — iPhone-এ বসানোর নিয়ম (Shortcut সহ)
+========================================================
+
+আগে সত্যি কথাটা: iPhone-এ Android-এর মতো সরাসরি app বসানো Apple
+দেয় না। তাই iPhone version চলবে Scriptable app + Shortcut দিয়ে।
+একবার বসালে তারপর YouTube/Facebook/TikTok/Instagram-এ Share চাপলেই
+"Mojahid Downloader" দেখাবে।
+
+ধাপ ১: Scriptable app বসান
+---------------------------
+App Store থেকে "Scriptable" (free) install করুন।
+(Router Control-এর জন্য আগেই বসানো থাকলে এই ধাপ বাদ।)
+
+ধাপ ২: Downloader script ঢোকান
+------------------------------
+"Mojahid Downloader.js" file-টা iPhone-এ খুলুন → Share → Scriptable
+চাপুন। Script-এর নাম যেন ঠিক "Mojahid Downloader" থাকে।
+একবার Scriptable-এ script-টা চালিয়ে দেখুন app খোলে কিনা।
+
+ধাপ ৩: Shortcut যোগ করুন (Share sheet-এর জন্য) — দুইভাবে হয়
+------------------------------------------------------------
+সহজ উপায়: "Mojahid Downloader.shortcut" file-টা খুলুন →
+"Add Shortcut" চাপুন। হয়ে গেল।
+(Apple মাঝে মাঝে বাইরের shortcut file নিতে চায় না। না নিলে
+নিচের হাতে-বানানো উপায়টা করুন — মাত্র ৩টা action, ২ মিনিট।)
+
+হাতে বানানো উপায়:
+  ১. Shortcuts app খুলুন → উপরে ডানে + চাপুন।
+  ২. উপরে নামের জায়গায় নাম দিন: Mojahid Downloader
+  ৩. ডানদিকের (i) / settings বাটনে গিয়ে "Show in Share Sheet"
+     চালু করুন। Receive-এ "URLs" আর "Text" রাখুন।
+  ৪. Search-এ "URL Encode" লিখে action-টা যোগ করুন।
+     (Input হিসেবে "Shortcut Input" থাকবে।)
+  ৫. Search-এ "Text" লিখে Text action যোগ করুন, ভিতরে লিখুন:
+     scriptable:///run?scriptName=Mojahid%20Downloader&url=
+     তার ঠিক পরে keyboard-এর উপরের সারি থেকে "URL Encoded Text"
+     variable-টা বসান (আগের action-এর ফল)।
+  ৬. Search-এ "Open URLs" লিখে action যোগ করুন।
+     URL হিসেবে আগের "Text" variable-টা বসান।
+  ৭. Done চাপুন।
+
+ধাপ ৪: Home screen-এ icon (ইচ্ছা হলে)
+-------------------------------------
+Shortcuts app-এ "Mojahid Downloader" shortcut-এর ... মেনু →
+"Add to Home Screen" → Add। Home screen-এ icon এসে যাবে।
+
+ধাপ ৫: ব্যবহার
+--------------
+YouTube/Facebook/TikTok/Instagram-এ ভিডিওতে Share চাপুন →
+"Mojahid Downloader" চাপুন → app খুলবে, link বসানো থাকবে →
+quality বেছে নিন (360p/480p/720p/1080p/MP3) → download শেষ হলে
+Share sheet আসবে → "Save Video" চাপলে Photos-এ যাবে।
+Download করা ভিডিও app-এর "আমার ভিডিও" tab-এও থাকবে।
+
+জানা দরকার (সৎ কথা)
+-------------------
+- Download একটা free public server দিয়ে হয়। মাঝে মাঝে server
+  ব্যস্ত থাকলে fail হতে পারে — একটু পরে আবার চেষ্টা করুন।
+- 720p সবচেয়ে নির্ভরযোগ্য। 1080p সব ভিডিওতে নাও হতে পারে।
+  4K, turbo speed, background download iPhone-এ হবে না —
+  ওগুলো Android version-এর সুবিধা।
+- Download চলার সময় app খোলা রাখুন, screen lock করবেন না।
+- Private ভিডিও বা login লাগে এমন ভিডিও download হবে না।
+  কারো password কোথাও দিতে হবে না।
+- নতুন version এলে app নিজেই জানাবে (Update বার্তা আসবে)।
+
+Developer: Mujahid

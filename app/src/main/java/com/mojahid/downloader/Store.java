@@ -26,6 +26,58 @@ public final class Store {
     public static int turbo() { return prefs.getInt("turbo", 8); }
     public static void setTurbo(int n) { prefs.edit().putInt("turbo", n).apply(); }
 
+    /** Phone screen lock / background: keep audio playing (default ON). */
+    public static boolean backgroundAudio() {
+        return prefs.getBoolean("background_audio", true);
+    }
+    public static void setBackgroundAudio(boolean on) {
+        prefs.edit().putBoolean("background_audio", on).apply();
+    }
+
+    /** Floating (PiP) video when leaving the player (default ON). */
+    public static boolean floatingVideo() {
+        return prefs.getBoolean("floating_video", true);
+    }
+    public static void setFloatingVideo(boolean on) {
+        prefs.edit().putBoolean("floating_video", on).apply();
+    }
+
+    // ---- Home "আজকের জনপ্রিয়" cache (last real ytsearch results) ----
+    public static String popularCache() {
+        return prefs.getString("popular_cache", null);
+    }
+    public static void setPopularCache(String json) {
+        prefs.edit().putString("popular_cache", json)
+                .putLong("popular_cache_at", System.currentTimeMillis()).apply();
+    }
+    public static long popularCacheAt() {
+        return prefs.getLong("popular_cache_at", 0);
+    }
+
+    // ---- YouTube recent searches (newest first, max 8) ----
+    public static List<String> recentSearches() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("yt_recent", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String q = arr.optString(i, "");
+                if (!q.isEmpty()) out.add(q);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static void addRecentSearch(String query) {
+        if (query == null || query.trim().isEmpty()) return;
+        List<String> list = recentSearches();
+        list.remove(query.trim());
+        list.add(0, query.trim());
+        while (list.size() > 8) list.remove(list.size() - 1);
+        JSONArray arr = new JSONArray();
+        for (String q : list) arr.put(q);
+        prefs.edit().putString("yt_recent", arr.toString()).apply();
+    }
+
     // ---- Jobs / history ----
     public static synchronized List<Job> loadJobs() {
         List<Job> out = new ArrayList<>();

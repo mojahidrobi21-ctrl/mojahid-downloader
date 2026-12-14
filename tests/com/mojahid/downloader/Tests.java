@@ -34,7 +34,7 @@ public class Tests {
         return f;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         // ---- URL extraction from real share texts ----
         eq("https://youtu.be/dQw4w9WgXcQ",
                 UrlUtil.extractFirstUrl("Never Gonna Give You Up\nhttps://youtu.be/dQw4w9WgXcQ"),
@@ -144,6 +144,70 @@ public class Tests {
                 .contains("Internet"), "network bn");
         isTrue(Errors.friendly("HTTP Error 403: Forbidden").contains("403"), "403 bn");
         isTrue(Errors.friendly("").contains("আবার চেষ্টা"), "empty error bn");
+
+        // ---- Split-parts updater: reassembly + SHA-256 ----
+        byte[] original = new byte[100_003];
+        java.util.Random rnd = new java.util.Random(42);
+        rnd.nextBytes(original);
+        String b64 = java.util.Base64.getMimeEncoder(76,
+                "\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .encodeToString(original);
+        // Split into uneven parts, boundaries mid-quad and mid-line.
+        java.util.List<String> partTexts = new java.util.ArrayList<>();
+        int[] cuts = {0, 7, 1000, 50001, 99999, b64.length()};
+        for (int i = 0; i + 1 < cuts.length; i++)
+            partTexts.add(b64.substring(cuts[i], cuts[i + 1]));
+        java.io.ByteArrayOutputStream reassembled = new java.io.ByteArrayOutputStream();
+        PartsUtil.Decoder decoder = new PartsUtil.Decoder();
+        for (String part : partTexts) {
+            byte[] bytes = part.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            decoder.feed(bytes, 0, bytes.length, reassembled);
+        }
+        decoder.finish(reassembled);
+        isTrue(java.util.Arrays.equals(original, reassembled.toByteArray()),
+                "parts reassembly identical");
+        eq((long) original.length, decoder.written(), "parts written count");
+
+        // Padding variants: 1-byte and 2-byte remainders across parts
+        for (int len : new int[]{1, 2, 3, 4, 5}) {
+            byte[] data = new byte[len];
+            rnd.nextBytes(data);
+            String enc = java.util.Base64.getEncoder().encodeToString(data);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            PartsUtil.Decoder d = new PartsUtil.Decoder();
+            byte[] eb = enc.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            d.feed(eb, 0, 3, out);
+            d.feed(eb, 3, eb.length - 3, out);
+            d.finish(out);
+            isTrue(java.util.Arrays.equals(data, out.toByteArray()),
+                    "b64 padding len " + len);
+        }
+
+        // SHA-256 known vector + match logic
+        eq("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                PartsUtil.sha256Hex("abc".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8)),
+                "sha256 abc vector");
+        isTrue(PartsUtil.sha256Matches(
+                "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                PartsUtil.sha256Hex("abc".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8))),
+                "sha256 match case-insensitive");
+        isTrue(!PartsUtil.sha256Matches("00",
+                PartsUtil.sha256Hex("abc".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8))),
+                "sha256 mismatch detected");
+        isTrue(PartsUtil.sha256Matches("", "anything"), "sha256 absent = ok");
+
+        // Parts list validation
+        isTrue(PartsUtil.isValidParts(java.util.Arrays.asList(
+                "https://raw.githubusercontent.com/x/y/main/releases/v1.1/part-001.b64")),
+                "valid parts list");
+        isTrue(!PartsUtil.isValidParts(new java.util.ArrayList<>()), "empty parts invalid");
+        isTrue(!PartsUtil.isValidParts(java.util.Arrays.asList("http://insecure/part.b64")),
+                "http part invalid");
+        isTrue(!PartsUtil.isValidParts(null), "null parts invalid");
+        eq(750L, PartsUtil.estimateDecodedSize(1000), "decoded size estimate");
 
         System.out.println(checks + " checks, " + failures + " failures");
         if (failures > 0) System.exit(1);

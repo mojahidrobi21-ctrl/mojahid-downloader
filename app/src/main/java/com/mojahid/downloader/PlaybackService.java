@@ -26,6 +26,7 @@ import java.util.List;
 public class PlaybackService extends MediaSessionService {
     public static volatile List<String> queueUris = new ArrayList<>();
     public static volatile List<String> queueTitles = new ArrayList<>();
+    public static volatile List<String> queueThumbs = new ArrayList<>();
     public static volatile int queueIndex = 0;
     public static volatile long startPositionMs = 0;
 
@@ -38,7 +39,9 @@ public class PlaybackService extends MediaSessionService {
         player = new ExoPlayer.Builder(this)
                 .setAudioAttributes(AudioAttributes.DEFAULT, true) // audio focus
                 .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_LOCAL) // screen-off audio
+                // Screen-off / phone-lock audio, incl. streamed video:
+                // WAKE_MODE_NETWORK holds CPU + Wi-Fi while playing.
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         session = new MediaSession.Builder(this, player).build();
         loadQueue();
@@ -48,13 +51,18 @@ public class PlaybackService extends MediaSessionService {
         List<MediaItem> items = new ArrayList<>();
         for (int i = 0; i < queueUris.size(); i++) {
             String title = i < queueTitles.size() ? queueTitles.get(i) : "Video";
+            MediaMetadata.Builder meta = new MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist("Mojahid Downloader");
+            if (i < queueThumbs.size() && queueThumbs.get(i) != null
+                    && !queueThumbs.get(i).isEmpty()) {
+                // Lock-screen / notification artwork.
+                meta.setArtworkUri(Uri.parse(queueThumbs.get(i)));
+            }
             items.add(new MediaItem.Builder()
                     .setUri(Uri.parse(queueUris.get(i)))
                     .setMediaId(queueUris.get(i))
-                    .setMediaMetadata(new MediaMetadata.Builder()
-                            .setTitle(title)
-                            .setArtist("Mojahid Downloader")
-                            .build())
+                    .setMediaMetadata(meta.build())
                     .build());
         }
         if (!items.isEmpty()) {
@@ -81,8 +89,14 @@ public class PlaybackService extends MediaSessionService {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Keep playing in background when the app is swiped away,
-        // unless playback is paused/finished.
+        // Phone-lock / background play: keep playing when the app is
+        // swiped away (Settings toggle, default ON), unless paused.
+        Store.init(this);
+        if (!Store.backgroundAudio()) {
+            if (player != null) player.pause();
+            stopSelf();
+            return;
+        }
         if (player == null || !player.isPlaying()) {
             stopSelf();
         }

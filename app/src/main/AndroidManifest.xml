@@ -37,9 +37,23 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
 
-            <!-- SnapTube-like flow: Share from YouTube/Facebook/TikTok/
-                 Telegram/Instagram/... shows "Mojahid Downloader" -->
+        <!-- Premium popup: Share from YouTube/Facebook/TikTok/Telegram/
+             Instagram shows ONLY this bottom-sheet over the video app.
+             Own task (singleInstance + own affinity) so finishing the
+             popup returns to the sharing app, never to the full app. -->
+        <activity
+            android:name=".PopupActivity"
+            android:autoRemoveFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.mojahid.downloader.popup"
+            android:theme="@style/PopupTheme"
+            android:windowSoftInputMode="adjustResize">
+
             <intent-filter android:label="Mojahid Downloader">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

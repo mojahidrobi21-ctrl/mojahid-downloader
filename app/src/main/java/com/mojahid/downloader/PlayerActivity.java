@@ -55,6 +55,7 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_TITLES = "titles";
     public static final String EXTRA_INDEX = "index";
     public static final String EXTRA_AUDIO = "audio";
+    public static final String EXTRA_THUMBS = "thumbs";
 
     private PlayerView playerView;
     private MediaController controller;
@@ -80,6 +81,7 @@ public class PlayerActivity extends Activity {
 
         ArrayList<String> uris = getIntent().getStringArrayListExtra(EXTRA_URIS);
         ArrayList<String> titles = getIntent().getStringArrayListExtra(EXTRA_TITLES);
+        ArrayList<String> thumbs = getIntent().getStringArrayListExtra(EXTRA_THUMBS);
         int index = getIntent().getIntExtra(EXTRA_INDEX, 0);
         audioMode = getIntent().getBooleanExtra(EXTRA_AUDIO, false);
         if (uris == null || uris.isEmpty()) {
@@ -91,6 +93,7 @@ public class PlayerActivity extends Activity {
         // Hand the queue to the background playback service.
         PlaybackService.queueUris = uris;
         PlaybackService.queueTitles = titles == null ? new ArrayList<>() : titles;
+        PlaybackService.queueThumbs = thumbs == null ? new ArrayList<>() : thumbs;
         PlaybackService.queueIndex = index;
         PlaybackService.startPositionMs = savedPosition(currentUri);
         Intent svc = new Intent(this, PlaybackService.class).setAction("LOAD_QUEUE");
@@ -154,8 +157,10 @@ public class PlayerActivity extends Activity {
         });
         topBar.addView(audioOnly);
 
-        if (Build.VERSION.SDK_INT >= 26) {
-            Button pip = barButton("▣");
+        if (Build.VERSION.SDK_INT >= 26
+                && getPackageManager().hasSystemFeature(
+                        android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Button pip = barButton("▣ Floating");
             pip.setOnClickListener(v -> enterPip());
             topBar.addView(pip);
         }
@@ -189,7 +194,10 @@ public class PlayerActivity extends Activity {
         sleep.setOnClickListener(v -> showSleepDialog());
         topBar.addView(sleep);
 
-        lockButton = barButton("🔒");
+        lockButton = barButton("🔒 Lock");
+        lockButton.setTextColor(Color.parseColor("#052e16"));
+        lockButton.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        lockButton.setBackground(Ui.rounded(this, Ui.LIME, 99));
         lockButton.setOnClickListener(v -> setLocked(true));
         topBar.addView(lockButton);
 
@@ -216,8 +224,27 @@ public class PlayerActivity extends Activity {
         lockOverlay.setVisibility(View.GONE);
         lockOverlay.setClickable(true);
         lockOverlay.setFocusable(true);
+        // Eats every touch (video keeps playing in place); only the
+        // unlock pill below works, so unlock is always deliberate.
+        lockOverlay.setOnTouchListener((v, e) -> true);
+        TextView lockMsg = new TextView(this);
+        lockMsg.setText("🔒 Lock করা আছে — screen-এ হাত লাগলেও ভিডিও থামবে না");
+        lockMsg.setTextColor(Color.WHITE);
+        lockMsg.setTextSize(13);
+        lockMsg.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        lockMsg.setGravity(Gravity.CENTER);
+        lockMsg.setBackgroundColor(Color.argb(150, 0, 0, 0));
+        lockMsg.setPadding(dp(14), dp(10), dp(14), dp(10));
+        FrameLayout.LayoutParams msgLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        msgLp.gravity = Gravity.TOP;
+        msgLp.setMargins(dp(14), dp(18), dp(14), 0);
+        lockOverlay.addView(lockMsg, msgLp);
         Button unlock = barButton("🔓 Unlock");
-        unlock.setBackgroundColor(Color.argb(180, 20, 20, 40));
+        unlock.setTextColor(Color.WHITE);
+        unlock.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        unlock.setBackground(Ui.rounded(this, Color.argb(200, 30, 27, 75), 99));
+        unlock.setPadding(dp(22), dp(12), dp(22), dp(12));
         unlock.setOnClickListener(v -> setLocked(false));
         FrameLayout.LayoutParams unlockLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -254,6 +281,7 @@ public class PlayerActivity extends Activity {
             try {
                 controller = controllerFuture.get();
                 playerView.setPlayer(controller);
+                refreshPipParams();
                 controller.addListener(new Player.Listener() {
                     @Override
                     public void onMediaItemTransition(
@@ -268,6 +296,17 @@ public class PlayerActivity extends Activity {
                     @Override
                     public void onPlayerError(PlaybackException error) {
                         showPlaybackError(error);
+                    }
+
+                    @Override
+                    public void onVideoSizeChanged(
+                            androidx.media3.common.VideoSize videoSize) {
+                        refreshPipParams();
+                    }
+
+                    @Override
+                    public void onIsPlayingChanged(boolean isPlaying) {
+                        refreshPipParams();
                     }
                 });
             } catch (Exception e) {
@@ -429,13 +468,69 @@ public class PlayerActivity extends Activity {
                 .show();
     }
 
-    private void enterPip() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            PictureInPictureParams params = new PictureInPictureParams.Builder()
-                    .setAspectRatio(new Rational(16, 9))
-                    .build();
-            enterPictureInPictureMode(params);
+    private PictureInPictureParams pipParams() {
+        Rational aspect = new Rational(16, 9);
+        if (controller != null && controller.getVideoSize().width > 0
+                && controller.getVideoSize().height > 0) {
+            int w = controller.getVideoSize().width;
+            int h = controller.getVideoSize().height;
+            // Android requires aspect between 1:2.39 and 2.39:1.
+            float ratio = (float) w / h;
+            if (ratio >= 0.42f && ratio <= 2.39f) aspect = new Rational(w, h);
         }
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
+                .setAspectRatio(aspect);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Home press / gesture: shrink to floating window automatically.
+            Store.init(this);
+            b.setAutoEnterEnabled(!audioMode && !locked && Store.floatingVideo()
+                    && controller != null && controller.isPlaying());
+            b.setSeamlessResizeEnabled(true);
+        }
+        return b.build();
+    }
+
+    private void refreshPipParams() {
+        if (Build.VERSION.SDK_INT >= 26 && !isInPictureInPictureMode()) {
+            try { setPictureInPictureParams(pipParams()); } catch (Exception ignored) {}
+        }
+    }
+
+    private void enterPip() {
+        if (Build.VERSION.SDK_INT >= 26
+                && getPackageManager().hasSystemFeature(
+                        android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try {
+                enterPictureInPictureMode(pipParams());
+            } catch (Exception e) {
+                toast("Floating window এই phone-এ চলবে না");
+            }
+        } else {
+            toast("Floating window এই phone-এ নেই");
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Leaving to another app while a video plays -> floating window.
+        // (Phone screen lock is different: audio keeps playing via the
+        // background service + lock-screen controls.)
+        Store.init(this);
+        if (!audioMode && !locked && Store.floatingVideo()
+                && controller != null && controller.isPlaying()
+                && Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31) {
+            enterPip();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (locked) {
+            toast("Lock করা আছে — আগে 🔓 Unlock চাপুন");
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -493,7 +588,21 @@ public class PlayerActivity extends Activity {
     protected void onPause() {
         super.onPause();
         savePosition();
-        // Note: playback continues in background via PlaybackService.
+        // Phone screen lock / background: playback continues via
+        // PlaybackService (lock-screen controls) when the Settings
+        // toggle is ON (default). PiP keeps the video floating.
+        refreshPipParams();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        savePosition();
+        Store.init(this);
+        if (!Store.backgroundAudio() && controller != null
+                && !(Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode())) {
+            controller.pause();
+        }
     }
 
     @Override
