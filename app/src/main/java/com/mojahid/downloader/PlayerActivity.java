@@ -1,0 +1,515 @@
+package com.mojahid.downloader;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PictureInPictureParams;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Rational;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.media3.common.C;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.TrackSelectionDialogBuilder;
+
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.MoreExecutors;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * MX-Player-like inbuilt player:
+ * fullscreen, gestures (double-tap seek, swipe volume/brightness),
+ * speed, aspect ratio, lock screen touches, background audio, PiP,
+ * resume position, subtitle/audio track selection, sleep timer.
+ */
+public class PlayerActivity extends Activity {
+    public static final String EXTRA_URIS = "uris";
+    public static final String EXTRA_TITLES = "titles";
+    public static final String EXTRA_INDEX = "index";
+    public static final String EXTRA_AUDIO = "audio";
+
+    private PlayerView playerView;
+    private MediaController controller;
+    private ListenableFuture<MediaController> controllerFuture;
+    private LinearLayout topBar;
+    private TextView titleView;
+    private TextView gestureHint;
+    private Button lockButton;
+    private FrameLayout lockOverlay;
+    private boolean locked = false;
+    private boolean audioMode = false;
+    private int resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Runnable sleepRunnable;
+    private String currentUri;
+    private AudioManager audioManager;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+
+        ArrayList<String> uris = getIntent().getStringArrayListExtra(EXTRA_URIS);
+        ArrayList<String> titles = getIntent().getStringArrayListExtra(EXTRA_TITLES);
+        int index = getIntent().getIntExtra(EXTRA_INDEX, 0);
+        audioMode = getIntent().getBooleanExtra(EXTRA_AUDIO, false);
+        if (uris == null || uris.isEmpty()) {
+            finish();
+            return;
+        }
+        currentUri = uris.get(Math.max(0, Math.min(index, uris.size() - 1)));
+
+        // Hand the queue to the background playback service.
+        PlaybackService.queueUris = uris;
+        PlaybackService.queueTitles = titles == null ? new ArrayList<>() : titles;
+        PlaybackService.queueIndex = index;
+        PlaybackService.startPositionMs = savedPosition(currentUri);
+        Intent svc = new Intent(this, PlaybackService.class).setAction("LOAD_QUEUE");
+        startService(svc);
+
+        buildUi(titles, index);
+        connectController();
+    }
+
+    private void buildUi(List<String> titles, int index) {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        playerView = new PlayerView(this);
+        playerView.setResizeMode(resizeMode);
+        playerView.setShowNextButton(true);
+        playerView.setShowPreviousButton(true);
+        playerView.setShowFastForwardButton(true);
+        playerView.setShowRewindButton(true);
+        playerView.setControllerShowTimeoutMs(3500);
+        root.addView(playerView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Top bar: back, title, actions
+        topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.argb(140, 0, 0, 0));
+        topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
+
+        Button back = barButton("←");
+        back.setOnClickListener(v -> finish());
+        topBar.addView(back);
+
+        titleView = new TextView(this);
+        titleView.setText(titles != null && index < titles.size() ? titles.get(index) : "");
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(14);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setPadding(dp(8), 0, dp(8), 0);
+        topBar.addView(titleView, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button speed = barButton("1x");
+        speed.setOnClickListener(v -> showSpeedDialog(speed));
+        topBar.addView(speed);
+
+        Button aspect = barButton("⛶");
+        aspect.setOnClickListener(v -> cycleAspect());
+        topBar.addView(aspect);
+
+        Button tracks = barButton("CC");
+        tracks.setOnClickListener(v -> showTrackDialog());
+        topBar.addView(tracks);
+
+        Button audioOnly = barButton("♪");
+        audioOnly.setOnClickListener(v -> {
+            toast("শুধু audio চলবে — screen বন্ধ করলেও শোনা যাবে");
+            finish(); // service keeps playing in background
+        });
+        topBar.addView(audioOnly);
+
+        if (Build.VERSION.SDK_INT >= 26) {
+            Button pip = barButton("▣");
+            pip.setOnClickListener(v -> enterPip());
+            topBar.addView(pip);
+        }
+
+        Button shuffle = barButton("⇄");
+        shuffle.setOnClickListener(v -> {
+            if (controller == null) return;
+            boolean on = !controller.getShuffleModeEnabled();
+            controller.setShuffleModeEnabled(on);
+            shuffle.setTextColor(on ? Color.parseColor("#a3e635") : Color.WHITE);
+            hint(on ? "Shuffle চালু" : "Shuffle বন্ধ");
+        });
+        topBar.addView(shuffle);
+
+        Button repeat = barButton("↻");
+        repeat.setOnClickListener(v -> {
+            if (controller == null) return;
+            int mode = controller.getRepeatMode();
+            int next = mode == Player.REPEAT_MODE_OFF ? Player.REPEAT_MODE_ALL
+                    : mode == Player.REPEAT_MODE_ALL ? Player.REPEAT_MODE_ONE
+                    : Player.REPEAT_MODE_OFF;
+            controller.setRepeatMode(next);
+            repeat.setTextColor(next == Player.REPEAT_MODE_OFF
+                    ? Color.WHITE : Color.parseColor("#a3e635"));
+            hint(next == Player.REPEAT_MODE_OFF ? "Repeat বন্ধ"
+                    : next == Player.REPEAT_MODE_ALL ? "সব repeat হবে" : "এইটাই repeat হবে");
+        });
+        topBar.addView(repeat);
+
+        Button sleep = barButton("☾");
+        sleep.setOnClickListener(v -> showSleepDialog());
+        topBar.addView(sleep);
+
+        lockButton = barButton("🔒");
+        lockButton.setOnClickListener(v -> setLocked(true));
+        topBar.addView(lockButton);
+
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        topLp.gravity = Gravity.TOP;
+        root.addView(topBar, topLp);
+
+        // Gesture hint (volume / brightness / seek feedback)
+        gestureHint = new TextView(this);
+        gestureHint.setTextColor(Color.WHITE);
+        gestureHint.setTextSize(18);
+        gestureHint.setBackgroundColor(Color.argb(160, 0, 0, 0));
+        gestureHint.setPadding(dp(18), dp(10), dp(18), dp(10));
+        gestureHint.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hintLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        hintLp.gravity = Gravity.CENTER;
+        root.addView(gestureHint, hintLp);
+
+        // Lock overlay: eats all touches except the unlock button
+        lockOverlay = new FrameLayout(this);
+        lockOverlay.setBackgroundColor(Color.TRANSPARENT);
+        lockOverlay.setVisibility(View.GONE);
+        lockOverlay.setClickable(true);
+        lockOverlay.setFocusable(true);
+        Button unlock = barButton("🔓 Unlock");
+        unlock.setBackgroundColor(Color.argb(180, 20, 20, 40));
+        unlock.setOnClickListener(v -> setLocked(false));
+        FrameLayout.LayoutParams unlockLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        unlockLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        unlockLp.setMargins(0, 0, 0, dp(36));
+        lockOverlay.addView(unlock, unlockLp);
+        root.addView(lockOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        setContentView(root);
+        attachGestures();
+
+        if (!audioMode) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
+    }
+
+    private Button barButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setPadding(dp(10), dp(6), dp(10), dp(6));
+        return b;
+    }
+
+    private void connectController() {
+        SessionToken token = new SessionToken(this,
+                new ComponentName(this, PlaybackService.class));
+        controllerFuture = new MediaController.Builder(this, token).buildAsync();
+        controllerFuture.addListener(() -> {
+            try {
+                controller = controllerFuture.get();
+                playerView.setPlayer(controller);
+                controller.addListener(new Player.Listener() {
+                    @Override
+                    public void onMediaItemTransition(
+                            androidx.media3.common.MediaItem item, int reason) {
+                        if (item != null) {
+                            currentUri = item.mediaId;
+                            if (item.mediaMetadata.title != null)
+                                titleView.setText(item.mediaMetadata.title);
+                        }
+                    }
+
+                    @Override
+                    public void onPlayerError(PlaybackException error) {
+                        showPlaybackError(error);
+                    }
+                });
+            } catch (Exception e) {
+                toast("Player চালু করা যায়নি");
+            }
+        }, MoreExecutors.directExecutor());
+    }
+
+    // ---------------- gestures (MX style) ----------------
+
+    private void attachGestures() {
+        GestureDetector detector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        if (controller == null || locked) return true;
+                        int width = playerView.getWidth();
+                        if (e.getX() < width / 3f) {
+                            seekBy(-10000);
+                            hint("⏪ ১০ সেকেন্ড পিছনে");
+                        } else if (e.getX() > width * 2f / 3f) {
+                            seekBy(10000);
+                            hint("⏩ ১০ সেকেন্ড সামনে");
+                        } else {
+                            if (controller.isPlaying()) controller.pause();
+                            else controller.play();
+                        }
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onScroll(MotionEvent e1, MotionEvent e2,
+                                            float distanceX, float distanceY) {
+                        if (locked || e1 == null) return false;
+                        int width = playerView.getWidth();
+                        int height = playerView.getHeight();
+                        if (height == 0) return false;
+                        float fraction = distanceY / height; // swipe up = positive
+                        if (e1.getX() > width / 2f) {
+                            adjustVolume(fraction);
+                        } else {
+                            adjustBrightness(fraction);
+                        }
+                        return true;
+                    }
+                });
+        playerView.setOnTouchListener((v, event) -> {
+            if (locked) return true;
+            boolean handled = detector.onTouchEvent(event);
+            // Let PlayerView handle single taps (show/hide controls).
+            return handled && event.getAction() != MotionEvent.ACTION_UP
+                    ? true : detector.onTouchEvent(event);
+        });
+    }
+
+    private void seekBy(long ms) {
+        if (controller == null) return;
+        long pos = Math.max(0, controller.getCurrentPosition() + ms);
+        long dur = controller.getDuration();
+        if (dur > 0) pos = Math.min(pos, dur);
+        controller.seekTo(pos);
+    }
+
+    private void adjustVolume(float fraction) {
+        if (audioManager == null) return;
+        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int next = Math.round(cur + fraction * max * 1.5f);
+        next = Math.max(0, Math.min(max, next));
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
+        hint("🔊 Volume " + Math.round(next * 100f / max) + "%");
+    }
+
+    private void adjustBrightness(float fraction) {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        float cur = lp.screenBrightness;
+        if (cur < 0) cur = 0.5f;
+        float next = Math.max(0.02f, Math.min(1f, cur + fraction * 1.5f));
+        lp.screenBrightness = next;
+        getWindow().setAttributes(lp);
+        hint("☀ Brightness " + Math.round(next * 100) + "%");
+    }
+
+    private void hint(String text) {
+        gestureHint.setText(text);
+        gestureHint.setVisibility(View.VISIBLE);
+        handler.removeCallbacksAndMessages("hint");
+        handler.postDelayed(() -> gestureHint.setVisibility(View.GONE), 900);
+    }
+
+    // ---------------- controls ----------------
+
+    private void setLocked(boolean lock) {
+        locked = lock;
+        lockOverlay.setVisibility(lock ? View.VISIBLE : View.GONE);
+        topBar.setVisibility(lock ? View.GONE : View.VISIBLE);
+        playerView.setUseController(!lock);
+        if (lock) toast("Lock হয়েছে — screen-এ ছোঁয়া লাগলেও video থামবে না");
+    }
+
+    private void cycleAspect() {
+        String name;
+        if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
+            name = "Zoom (ভরে যাবে)";
+        } else if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL;
+            name = "Fill (টেনে ভরবে)";
+        } else {
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
+            name = "Fit (আসল size)";
+        }
+        playerView.setResizeMode(resizeMode);
+        hint(name);
+    }
+
+    private void showSpeedDialog(Button speedBtn) {
+        float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+        String[] labels = {"0.5x", "0.75x", "1x (স্বাভাবিক)", "1.25x", "1.5x", "2x"};
+        new AlertDialog.Builder(this)
+                .setTitle("Playback speed")
+                .setItems(labels, (d, which) -> {
+                    if (controller != null) controller.setPlaybackSpeed(speeds[which]);
+                    speedBtn.setText(labels[which].replace(" (স্বাভাবিক)", ""));
+                })
+                .show();
+    }
+
+    private void showTrackDialog() {
+        if (controller == null) return;
+        try {
+            new TrackSelectionDialogBuilder(this, "Subtitle / Audio track", controller,
+                    C.TRACK_TYPE_TEXT)
+                    .setShowDisableOption(true)
+                    .build()
+                    .show();
+        } catch (Exception e) {
+            toast("এই file-এ subtitle/audio track বাছার কিছু নেই");
+        }
+    }
+
+    private void showSleepDialog() {
+        String[] labels = {"বন্ধ", "১৫ মিনিট", "৩০ মিনিট", "৬০ মিনিট"};
+        int[] minutes = {0, 15, 30, 60};
+        new AlertDialog.Builder(this)
+                .setTitle("Sleep timer (কতক্ষণ পরে থামবে)")
+                .setItems(labels, (d, which) -> {
+                    if (sleepRunnable != null) handler.removeCallbacks(sleepRunnable);
+                    if (minutes[which] > 0) {
+                        sleepRunnable = () -> {
+                            if (controller != null) controller.pause();
+                        };
+                        handler.postDelayed(sleepRunnable, minutes[which] * 60_000L);
+                        toast(minutes[which] + " মিনিট পরে বন্ধ হবে");
+                    } else {
+                        toast("Sleep timer বন্ধ");
+                    }
+                })
+                .show();
+    }
+
+    private void enterPip() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            PictureInPictureParams params = new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build();
+            enterPictureInPictureMode(params);
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        topBar.setVisibility(inPip || locked ? View.GONE : View.VISIBLE);
+        playerView.setUseController(!inPip && !locked);
+    }
+
+    private void showPlaybackError(PlaybackException error) {
+        new AlertDialog.Builder(this)
+                .setTitle("এই file-টা চালানো যাচ্ছে না")
+                .setMessage("File-এর format/codec এই player সমর্থন করছে না। "
+                        + "অন্য player দিয়ে খুলে দেখুন।")
+                .setPositiveButton("অন্য player-এ খুলুন", (d, w) -> {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW);
+                        i.setDataAndType(Uri.parse(currentUri),
+                                audioMode ? "audio/*" : "video/*");
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        toast("অন্য কোনো player পাওয়া যায়নি");
+                    }
+                    finish();
+                })
+                .setNegativeButton("বন্ধ করুন", (d, w) -> finish())
+                .show();
+    }
+
+    // ---------------- resume position ----------------
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("mojahid_downloader", Context.MODE_PRIVATE);
+    }
+
+    private long savedPosition(String uri) {
+        return prefs().getLong("pos_" + uri.hashCode(), 0);
+    }
+
+    private void savePosition() {
+        if (controller == null || currentUri == null) return;
+        long pos = controller.getCurrentPosition();
+        long dur = controller.getDuration();
+        SharedPreferences.Editor e = prefs().edit();
+        if (pos > 5000 && (dur <= 0 || pos < dur - 10000)) {
+            e.putLong("pos_" + currentUri.hashCode(), pos);
+        } else {
+            e.remove("pos_" + currentUri.hashCode());
+        }
+        e.apply();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        savePosition();
+        // Note: playback continues in background via PlaybackService.
+    }
+
+    @Override
+    protected void onDestroy() {
+        savePosition();
+        if (controllerFuture != null) {
+            MediaController.releaseFuture(controllerFuture);
+        }
+        super.onDestroy();
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+}

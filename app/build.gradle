@@ -1,0 +1,80 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.mojahid.downloader'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.mojahid.downloader'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        ndk {
+            // Phone ABIs only (no x86) to keep the APK as small as possible.
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            // Keystore + passwords stay OUT of git (see .gitignore).
+            def ksProps = new Properties()
+            def ksFile = rootProject.file('keystore.properties')
+            if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
+            storeFile file('../mojahid-downloader.keystore')
+            storePassword ksProps.getProperty('storePassword', '')
+            keyAlias ksProps.getProperty('keyAlias', 'mojahid-downloader')
+            keyPassword ksProps.getProperty('keyPassword', '')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        encoding 'UTF-8'
+    }
+
+    packaging {
+        jniLibs {
+            // youtubedl-android extracts its bundled python/ffmpeg/aria2c
+            // payloads (.zip.so) from the native lib dir at first launch,
+            // so native libs MUST be extracted to disk.
+            useLegacyPackaging true
+        }
+        resources {
+            excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
+        }
+    }
+}
+
+dependencies {
+    // yt-dlp engine (bundled Python + yt-dlp) + ffmpeg (merge/MP3) + aria2c (turbo)
+    implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+    implementation 'io.github.junkfood02.youtubedl-android:aria2c:0.18.1'
+    implementation 'androidx.core:core:1.13.1' // FileProvider (update install)
+    // MX-style inbuilt player (video + audio, background playback, PiP)
+    implementation 'androidx.media3:media3-exoplayer:1.4.1'
+    implementation 'androidx.media3:media3-ui:1.4.1'
+    implementation 'androidx.media3:media3-session:1.4.1'
+}
+
+// kotlin-stdlib >= 1.8 already contains the jdk7/jdk8 classes; the older
+// split artifacts (pulled by youtubedl-android) cause duplicate classes.
+configurations.configureEach {
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
