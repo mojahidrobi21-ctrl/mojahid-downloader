@@ -70,6 +70,7 @@ public class DownloadService extends Service {
         job.ext = fmt.audioOnly ? fmt.ext : "mp4";
         job.audioOnly = fmt.audioOnly;
         job.expectedSize = fmt.fileSize;
+        job.height = fmt.height;
         job.status = Job.QUEUED;
         job.createdAt = System.currentTimeMillis();
         return job;
@@ -249,16 +250,38 @@ public class DownloadService extends Service {
         if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(6 * 60 * 60 * 1000L);
 
         Exception failure = null;
-        // Attempt 1: aria2c turbo. Attempt 2 (only if 1 failed): internal downloader.
-        for (int attempt = 0; attempt < 2; attempt++) {
+        // Automatic retry ladder: YouTube 403s specific stream/client/
+        // downloader combos, so walk native -> other clients -> fallback
+        // selector -> aria2 (non-YouTube: aria2 turbo first). The user
+        // should never just see "403".
+        List<RetryPlan.Attempt> ladder = RetryPlan.ladder(
+                job.url, job.selector, job.height, job.audioOnly, job.ext);
+        boolean engineRefreshed = false;
+        for (int i = 0; i < ladder.size(); i++) {
+            RetryPlan.Attempt attempt = ladder.get(i);
             try {
-                downloadOnce(job, attempt == 0);
+                if (i > 0) {
+                    job.error = null;
+                    job.speedBps = 0;
+                    updateNotification(job);
+                }
+                downloadOnce(job, attempt);
                 failure = null;
                 break;
             } catch (Exception e) {
                 failure = e;
                 if (isCancelOrPause(job)) break;
-                // else fall through to the internal-downloader retry
+                // Platform refusal + stale engine: refresh yt-dlp nightly
+                // once, then keep walking the ladder with the new engine.
+                if (!engineRefreshed && RetryPlan.isRefusal(String.valueOf(e.getMessage()))) {
+                    engineRefreshed = true;
+                    try {
+                        if (System.currentTimeMillis() - Store.engineUpdatedAt()
+                                > 24L * 3600 * 1000) {
+                            Engine.updateBlocking(this);
+                        }
+                    } catch (Exception ignored) {}
+                }
             }
         }
 
@@ -295,7 +318,7 @@ public class DownloadService extends Service {
         return job.id.equals(pauseRequestedId) || job.id.equals(cancelRequestedId);
     }
 
-    private void downloadOnce(Job job, boolean useAria2) throws Exception {
+    private void downloadOnce(Job job, RetryPlan.Attempt attempt) throws Exception {
         Engine.ensureBlocking(this);
         File dir = workDir(this, job.id);
         if (!dir.exists()) dir.mkdirs();
@@ -303,18 +326,22 @@ public class DownloadService extends Service {
 
         YoutubeDLRequest req = new YoutubeDLRequest(job.url);
         req.addOption("-o", new File(dir, "%(title).100B [%(id)s].%(ext)s").getAbsolutePath());
-        req.addOption("-f", job.selector);
+        req.addOption("-f", attempt.selector);
         req.addOption("--no-playlist");
         req.addOption("--continue");                 // resume partial files
-        req.addOption("--retries", 10);              // auto-retry on network drops
-        req.addOption("--fragment-retries", 10);
-        req.addOption("--retry-sleep", 3);
-        req.addOption("--socket-timeout", 30);
+        req.addOption("--retries", 5);               // auto-retry on network drops
+        req.addOption("--fragment-retries", 5);
+        req.addOption("--retry-sleep", 2);
+        req.addOption("--socket-timeout", 20);
+        if (attempt.playerClient != null) {
+            req.addOption("--extractor-args",
+                    "youtube:player_client=" + attempt.playerClient);
+        }
         req.addOption("--concurrent-fragments", turbo); // turbo for DASH/HLS
         req.addOption("--newline");
         req.addOption("--no-warnings");
         req.addOption("--windows-filenames");
-        if (useAria2) {
+        if (attempt.aria2) {
             // Turbo multi-connection for direct (progressive) files.
             req.addOption("--downloader", "aria2c");
             req.addOption("--downloader-args", "aria2c:-x " + turbo + " -s " + turbo
@@ -342,49 +369,38 @@ public class DownloadService extends Service {
                 });
     }
 
-    private static final Pattern YTDLP_LINE = Pattern.compile(
-            "\\[download\\]\\s+([0-9.]+)%.*?at\\s+([0-9.]+)\\s*([KMGT]?i?B)/s(?:\\s+ETA\\s+([0-9:]+))?");
-    private static final Pattern ARIA2_LINE = Pattern.compile(
-            "\\((\\d+)%\\).*?DL:([0-9.]+)([KMGT]?i?B)(?:\\s+ETA:([0-9hms]+))?");
+    private final java.util.Map<String, long[]> progressTrack =
+            new java.util.HashMap<>();
 
     private void parseProgress(Job job, Float progress, Long eta, String line) {
         if (progress != null && progress > 0 && progress <= 100) job.progress = progress;
         if (eta != null && eta >= 0) job.etaSec = eta;
-        if (line == null) return;
-        Matcher m = YTDLP_LINE.matcher(line);
-        if (m.find()) {
-            job.progress = Float.parseFloat(m.group(1));
-            job.speedBps = (long) (Double.parseDouble(m.group(2)) * unitBytes(m.group(3)));
-            if (m.group(4) != null) job.etaSec = parseClock(m.group(4));
-            return;
+        RetryPlan.Progress p = RetryPlan.parseLine(line);
+        if (p.percent >= 0) job.progress = p.percent;
+        if (p.speedBps > 0) job.speedBps = p.speedBps;
+        if (p.etaSec >= 0) job.etaSec = p.etaSec;
+        if (p.totalBytes > 0) job.totalBytes = p.totalBytes;
+        if (p.downloadedBytes > 0) job.downloadedBytes = p.downloadedBytes;
+        long total = job.totalBytes > 0 ? job.totalBytes : job.expectedSize;
+        if (total > 0 && job.progress > 0) {
+            job.downloadedBytes = (long) (total * job.progress / 100.0);
+            if (job.totalBytes <= 0) job.totalBytes = total;
         }
-        Matcher a = ARIA2_LINE.matcher(line);
-        if (a.find()) {
-            job.progress = Float.parseFloat(a.group(1));
-            job.speedBps = (long) (Double.parseDouble(a.group(2)) * unitBytes(a.group(3)));
-        }
-    }
-
-    private static double unitBytes(String unit) {
-        if (unit == null) return 1;
-        switch (unit.toUpperCase(Locale.US)) {
-            case "KIB": return 1024;
-            case "MIB": return 1024.0 * 1024;
-            case "GIB": return 1024.0 * 1024 * 1024;
-            case "KB": return 1000;
-            case "MB": return 1000.0 * 1000;
-            case "GB": return 1000.0 * 1000 * 1000;
-            default: return 1;
-        }
-    }
-
-    private static long parseClock(String s) {
-        try {
-            long total = 0;
-            for (String part : s.split(":")) total = total * 60 + Long.parseLong(part);
-            return total;
-        } catch (Exception e) {
-            return -1;
+        // Speed estimate from progress delta when the line has none
+        // (aria2 summary is often swallowed; audio used to sit at 0%).
+        long now = System.currentTimeMillis();
+        long[] last = progressTrack.get(job.id);
+        if (last == null) {
+            progressTrack.put(job.id, new long[]{now, job.downloadedBytes});
+        } else if (now - last[0] >= 1500) {
+            long delta = job.downloadedBytes - last[1];
+            if (delta > 0 && p.speedBps <= 0) {
+                job.speedBps = delta * 1000 / (now - last[0]);
+            }
+            if (job.speedBps > 0 && total > job.downloadedBytes) {
+                job.etaSec = (total - job.downloadedBytes) / job.speedBps;
+            }
+            progressTrack.put(job.id, new long[]{now, job.downloadedBytes});
         }
     }
 

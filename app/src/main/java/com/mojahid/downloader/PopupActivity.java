@@ -22,6 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Button;
 import android.widget.Toast;
 
 import java.io.InputStream;
@@ -225,13 +226,48 @@ public class PopupActivity extends Activity {
                 12, Ui.MUTED, false);
         sub.setGravity(Gravity.CENTER);
         body.addView(sub);
+        Button cancel = new Button(this);
+        cancel.setText("বাতিল করুন");
+        cancel.setAllCaps(false);
+        cancel.setTextColor(Ui.MUTED);
+        cancel.setBackground(Ui.rounded(this, Ui.CARD2, 99));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(16);
+        body.addView(cancel, clp);
         setSheetContent(body);
+
+        final long startedAt = System.currentTimeMillis();
+        final boolean[] done = {false};
+        cancel.setOnClickListener(v -> {
+            done[0] = true;
+            InfoFetcher.cancelCurrent();
+            close();
+        });
+        // Elapsed seconds + slow-net hint so the wait never feels stuck.
+        Runnable ticker = new Runnable() {
+            @Override public void run() {
+                if (done[0] || finished) return;
+                long sec = (System.currentTimeMillis() - startedAt) / 1000;
+                if (sec >= 20) {
+                    sub.setText("অপেক্ষা: " + sec + " সেকেন্ড — net ধীর হলে এমন হয়। "
+                            + "Settings থেকে Engine update করলেও তাড়াতাড়ি হতে পারে।");
+                } else if (sec >= 3) {
+                    sub.setText("একটু অপেক্ষা করুন… " + sec + " সেকেন্ড");
+                }
+                handler.postDelayed(this, 1000);
+            }
+        };
+        handler.postDelayed(ticker, 1000);
 
         bg.execute(() -> {
             try {
                 VideoMeta meta = InfoFetcher.fetch(this, url);
+                done[0] = true;
                 ui(() -> showFormats(meta));
             } catch (Exception e) {
+                if (done[0]) return; // user cancelled
+                done[0] = true;
                 String raw = String.valueOf(e.getMessage());
                 ui(() -> showError(url, raw));
             }

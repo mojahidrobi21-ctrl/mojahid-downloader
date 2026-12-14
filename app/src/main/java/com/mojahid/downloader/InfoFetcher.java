@@ -9,14 +9,80 @@ import com.yausername.youtubedl_android.YoutubeDLResponse;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+
+import kotlin.Unit;
+import kotlin.jvm.functions.Function3;
 
 /** Fetches video info + formats with yt-dlp -J. Blocking: call off UI thread. */
 public final class InfoFetcher {
     private InfoFetcher() {}
 
+    /** Process id of the in-flight info fetch, so the popup can cancel it. */
+    public static volatile String currentProcessId = null;
+
+    // 30-minute info cache (memory + disk): re-share / retry is instant.
+    private static final long CACHE_MS = 30L * 60 * 1000;
+    private static final ConcurrentHashMap<String, Object[]> MEM = new ConcurrentHashMap<>();
+
+    private static VideoMeta cacheGet(Context ctx, String url) {
+        Object[] hit = MEM.get(url);
+        if (hit != null && System.currentTimeMillis() - (Long) hit[0] < CACHE_MS)
+            return (VideoMeta) hit[1];
+        try {
+            File f = cacheFile(ctx, url);
+            if (f.exists() && System.currentTimeMillis() - f.lastModified() < CACHE_MS) {
+                byte[] buf = new byte[(int) f.length()];
+                try (FileInputStream in = new FileInputStream(f)) {
+                    int off = 0, n;
+                    while ((n = in.read(buf, off, buf.length - off)) > 0) off += n;
+                }
+                VideoMeta meta = parse(url,
+                        new JSONObject(new String(buf, StandardCharsets.UTF_8)));
+                MEM.put(url, new Object[]{System.currentTimeMillis(), meta});
+                return meta;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static void cachePut(Context ctx, String url, JSONObject json, VideoMeta meta) {
+        MEM.put(url, new Object[]{System.currentTimeMillis(), meta});
+        try {
+            File f = cacheFile(ctx, url);
+            f.getParentFile().mkdirs();
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(json.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static File cacheFile(Context ctx, String url) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(url.getBytes(StandardCharsets.UTF_8));
+        StringBuilder name = new StringBuilder();
+        for (int i = 0; i < 12; i++) name.append(String.format("%02x", digest[i]));
+        return new File(new File(ctx.getCacheDir(), "info"), name + ".json");
+    }
+
+    public static void cancelCurrent() {
+        String id = currentProcessId;
+        if (id != null) {
+            try { YoutubeDL.getInstance().destroyProcessById(id); }
+            catch (Exception ignored) {}
+        }
+    }
+
     public static VideoMeta fetch(Context ctx, String url) throws Exception {
+        VideoMeta cached = cacheGet(ctx, url);
+        if (cached != null) return cached;
         Engine.ensureBlocking(ctx);
         try {
             JSONObject json = runDumpJson(url, false);
@@ -24,7 +90,9 @@ public final class InfoFetcher {
                 // Pure playlist link: take the first video, tell the user honestly.
                 return fromPlaylist(ctx, url, json);
             }
-            return parse(url, json);
+            VideoMeta meta = parse(url, json);
+            cachePut(ctx, url, json, meta);
+            return meta;
         } catch (Exception first) {
             // Some playlist links error out with --no-playlist; retry as playlist.
             String msg = String.valueOf(first.getMessage()).toLowerCase();
@@ -68,11 +136,22 @@ public final class InfoFetcher {
         YoutubeDLRequest req = new YoutubeDLRequest(url);
         req.addOption("--dump-single-json");
         req.addOption("--no-warnings");
-        req.addOption("--socket-timeout", 30);
-        req.addOption("--retries", 3);
+        req.addOption("--socket-timeout", 15);
+        req.addOption("--retries", 2);
+        req.addOption("--extractor-retries", 2);
+        // Fast, reliable client set; web_embedded is slow/refused in 2026.
+        req.addOption("--extractor-args", "youtube:player_client=default,-web_embedded");
         if (playlistItems) req.addOption("--playlist-items", 1);
         else req.addOption("--no-playlist");
-        YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
+        String pid = "info-" + System.nanoTime();
+        currentProcessId = pid;
+        YoutubeDLResponse resp;
+        try {
+            resp = YoutubeDL.getInstance().execute(req, pid,
+                    (Function3<Float, Long, String, Unit>) (pr, eta, line) -> Unit.INSTANCE);
+        } finally {
+            if (pid.equals(currentProcessId)) currentProcessId = null;
+        }
         String out = resp.getOut() == null ? "" : resp.getOut().trim();
         int start = out.indexOf('{');
         if (start < 0) throw new Exception(resp.getErr());
@@ -172,8 +251,8 @@ public final class InfoFetcher {
         req.addOption("--dump-single-json");
         req.addOption("--flat-playlist");
         req.addOption("--no-warnings");
-        req.addOption("--socket-timeout", 30);
-        req.addOption("--retries", 3);
+        req.addOption("--socket-timeout", 15);
+        req.addOption("--retries", 2);
         YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
         String out = resp.getOut() == null ? "" : resp.getOut().trim();
         int start = out.indexOf('{');
@@ -260,7 +339,8 @@ public final class InfoFetcher {
                         + "/best[vcodec!=none][acodec!=none]/best");
         req.addOption("--no-playlist");
         req.addOption("--no-warnings");
-        req.addOption("--socket-timeout", 30);
+        req.addOption("--socket-timeout", 15);
+        req.addOption("--extractor-args", "youtube:player_client=default,-web_embedded");
         YoutubeDLResponse resp = YoutubeDL.getInstance().execute(req);
         String out = resp.getOut() == null ? "" : resp.getOut().trim();
         for (String line : out.split("\n")) {

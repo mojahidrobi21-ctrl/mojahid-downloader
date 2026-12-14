@@ -20,6 +20,9 @@ public class Job {
     public String ext;           // target ext: mp4/mp3/m4a/webm...
     public boolean audioOnly;
     public long expectedSize;
+    public int height;
+    public long downloadedBytes;
+    public long totalBytes;
     public String status = QUEUED;
     public float progress;       // 0..100
     public long speedBps;
@@ -43,6 +46,8 @@ public class Job {
             j.put("thumbnail", thumbnail); j.put("formatLabel", formatLabel);
             j.put("selector", selector); j.put("ext", ext);
             j.put("audioOnly", audioOnly); j.put("expectedSize", expectedSize);
+            j.put("height", height); j.put("downloadedBytes", downloadedBytes);
+            j.put("totalBytes", totalBytes);
             j.put("status", status); j.put("progress", progress);
             j.put("error", error); j.put("savedUri", savedUri);
             j.put("savedName", savedName); j.put("savedSize", savedSize);
@@ -62,6 +67,9 @@ public class Job {
         job.ext = j.optString("ext");
         job.audioOnly = j.optBoolean("audioOnly");
         job.expectedSize = j.optLong("expectedSize");
+        job.height = j.optInt("height");
+        job.downloadedBytes = j.optLong("downloadedBytes");
+        job.totalBytes = j.optLong("totalBytes");
         job.status = j.optString("status", QUEUED);
         // A job that was RUNNING when the app died becomes PAUSED (resumable).
         if (RUNNING.equals(job.status)) job.status = PAUSED;

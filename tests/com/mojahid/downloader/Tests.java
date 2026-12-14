@@ -209,6 +209,42 @@ public class Tests {
         isTrue(!PartsUtil.isValidParts(null), "null parts invalid");
         eq(750L, PartsUtil.estimateDecodedSize(1000), "decoded size estimate");
 
+        // ---- v1.2 retry ladder / format chain / progress parsing ----
+        Fmt v720 = fmt("136", "mp4", 1280, 720, "avc1", "none", 0, 0, 0);
+        v720.videoOnly = true;
+        isTrue(v720.selector().contains("136+bestaudio")
+                && v720.selector().contains("bv*[height<=720]"),
+                "720p selector has height fallback chain");
+        eq("bv*[height<=720]+ba/b[height<=720]/bv*[height<=360]+ba/b",
+                RetryPlan.fallbackSelector(720, false, "mp4"), "fallback selector 720");
+        eq("bestaudio[ext=m4a]/bestaudio/best",
+                RetryPlan.fallbackSelector(0, true, "m4a"), "fallback selector m4a");
+        java.util.List<RetryPlan.Attempt> yt = RetryPlan.ladder(
+                "https://www.youtube.com/watch?v=x", "136+ba", 720, false, "mp4");
+        eq(5, yt.size(), "youtube ladder 5 attempts");
+        isTrue(!yt.get(0).aria2, "youtube native downloader first (no aria2 403)");
+        eq("default,-web_embedded", yt.get(0).playerClient, "youtube default client");
+        eq("tv_samsung", yt.get(1).playerClient, "youtube tv_samsung second");
+        isTrue(yt.get(4).aria2, "youtube aria2 last resort");
+        java.util.List<RetryPlan.Attempt> fb = RetryPlan.ladder(
+                "https://fb.watch/x/", "best", 720, false, "mp4");
+        isTrue(fb.get(0).aria2, "non-youtube aria2 turbo first");
+        isTrue(RetryPlan.isRefusal("ERROR: HTTP Error 403: Forbidden"), "403 is refusal");
+        isTrue(!RetryPlan.isRefusal("network unreachable"), "network not refusal");
+        RetryPlan.Progress p1 = RetryPlan.parseLine(
+                "[download]  12.3% of   34.00MiB at  303.00KiB/s ETA 01:40");
+        isTrue(Math.abs(p1.percent - 12.3f) < 0.01, "yt-dlp percent parsed");
+        eq(34L * 1024 * 1024, p1.totalBytes, "yt-dlp total parsed");
+        eq(303L * 1024, p1.speedBps, "yt-dlp speed parsed");
+        eq(100L, p1.etaSec, "yt-dlp eta parsed");
+        isTrue(p1.downloadedBytes > 4_000_000, "yt-dlp downloaded derived");
+        RetryPlan.Progress p2 = RetryPlan.parseLine(
+                "[#a1b2c3 4.2MiB/34MiB(12%) CN:8 DL:303KiB ETA:1m39s]");
+        eq(12f, p2.percent, "aria2 percent parsed");
+        eq(303L * 1024, p2.speedBps, "aria2 speed parsed");
+        eq(99L, p2.etaSec, "aria2 eta parsed");
+        eq(34L * 1024 * 1024, p2.totalBytes, "aria2 total parsed");
+
         System.out.println(checks + " checks, " + failures + " failures");
         if (failures > 0) System.exit(1);
         System.out.println("ALL TESTS PASSED");

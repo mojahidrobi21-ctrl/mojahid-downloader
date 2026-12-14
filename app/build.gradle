@@ -10,8 +10,8 @@ android {
         applicationId 'com.mojahid.downloader'
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
         ndk {
             // Phone ABIs only (no x86) to keep the APK as small as possible.
             abiFilters 'arm64-v8a', 'armeabi-v7a'

@@ -42,6 +42,12 @@ public final class Store {
         prefs.edit().putBoolean("floating_video", on).apply();
     }
 
+    // ---- yt-dlp engine auto-update bookkeeping ----
+    public static long engineUpdatedAt() { return prefs.getLong("engine_updated_at", 0); }
+    public static void setEngineUpdatedAt(long t) {
+        prefs.edit().putLong("engine_updated_at", t).apply();
+    }
+
     // ---- Home "আজকের জনপ্রিয়" cache (last real ytsearch results) ----
     public static String popularCache() {
         return prefs.getString("popular_cache", null);

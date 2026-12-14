@@ -26,10 +26,15 @@ public class Fmt {
             // M4A row: prefer a real m4a stream, else best audio (converted).
             return "bestaudio[ext=m4a]/bestaudio/best";
         }
+        // Never pin a single format id: if YouTube refuses that stream
+        // (403/SABR), yt-dlp falls through to a height-capped chain.
+        String fb = RetryPlan.fallbackSelector(height, false, ext);
         if (videoOnly) {
-            return formatId + "+bestaudio[ext=m4a]/" + formatId + "+bestaudio/" + formatId;
+            return formatId + "+bestaudio[ext=m4a]/" + formatId + "+bestaudio/"
+                    + formatId + "/" + fb;
         }
-        return formatId;
+        if (height > 0) return formatId + "/" + fb;
+        return formatId + "/bv*+ba/b";
     }
 
     /** Big label, e.g. "1080p", "4K", "MP3 Audio". */

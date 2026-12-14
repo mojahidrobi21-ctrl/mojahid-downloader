@@ -26,7 +26,29 @@ public final class Engine {
     public static String initError() { return initError; }
 
     public static void warmUp(Context ctx) {
-        ensure(ctx, null);
+        ensure(ctx, new Callback() {
+            @Override public void onReady() { autoUpdate(ctx); }
+            @Override public void onError(String message) {}
+        });
+    }
+
+    /**
+     * Bundled yt-dlp (2025.11.12 + QuickJS) ages fast against YouTube.
+     * Quietly pull the nightly engine in the background at most every
+     * 3 days; never blocks the UI or the first info fetch.
+     */
+    public static void autoUpdate(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        Store.init(app);
+        long last = Store.engineUpdatedAt();
+        if (System.currentTimeMillis() - last < 3L * 24 * 3600 * 1000) return;
+        EXEC.execute(() -> {
+            try {
+                updateBlocking(app);
+            } catch (Exception ignored) {
+                // Slow/no net: keep the bundled engine, retry next launch.
+            }
+        });
     }
 
     public static void ensure(Context ctx, Callback cb) {
@@ -82,8 +104,11 @@ public final class Engine {
     /** Download the newest yt-dlp engine (extractors) from the internet. Blocking. */
     public static String updateBlocking(Context ctx) throws Exception {
         ensureBlocking(ctx);
+        // Nightly carries YouTube fixes weeks before stable.
         YoutubeDL.UpdateStatus status = YoutubeDL.getInstance().updateYoutubeDL(
-                ctx.getApplicationContext(), YoutubeDL.UpdateChannel.STABLE.INSTANCE);
+                ctx.getApplicationContext(), YoutubeDL.UpdateChannel.NIGHTLY.INSTANCE);
+        Store.init(ctx);
+        Store.setEngineUpdatedAt(System.currentTimeMillis());
         return status == null ? "DONE" : status.name();
     }
 }

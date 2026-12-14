@@ -163,13 +163,13 @@ public class MainActivity extends Activity {
     private void addNav(LinearLayout nav, String tab, String label, View.OnClickListener click) {
         Button b = btn(label, Color.TRANSPARENT, C_MUTED);
         // Compact single-line: "আমার ভিডিও" must never wrap to 2 lines.
-        b.setTextSize(11.5f);
+        b.setTextSize(10f);
         b.setSingleLine(true);
-        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setEllipsize(null);
         b.setIncludeFontPadding(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(2), dp(9), dp(2), dp(9));
+        b.setPadding(dp(1), dp(9), dp(1), dp(9));
         b.setOnClickListener(click);
         navButtons.put(tab, b);
         nav.addView(b, new LinearLayout.LayoutParams(0,
@@ -1228,10 +1228,13 @@ public class MainActivity extends Activity {
         sub.append(job.formatLabel).append(" • ").append(statusBn);
         if (Job.RUNNING.equals(job.status) || Job.PAUSED.equals(job.status)) {
             sub.append(" • ").append(String.format(Locale.US, "%.0f%%", job.progress));
-            if (job.expectedSize > 0) {
-                long doneBytes = (long) (job.expectedSize * job.progress / 100.0);
-                sub.append(" • ").append(FormatUtil.humanSize(doneBytes))
-                        .append(" / ").append(FormatUtil.humanSize(job.expectedSize));
+            long totalBytes = job.totalBytes > 0 ? job.totalBytes : job.expectedSize;
+            if (totalBytes > 0) {
+                long doneBytes = job.downloadedBytes > 0 ? job.downloadedBytes
+                        : (long) (totalBytes * job.progress / 100.0);
+                sub.append(" • ").append(doneBytes > 0
+                                ? FormatUtil.humanSize(doneBytes) : "0 MB")
+                        .append(" / ").append(FormatUtil.humanSize(totalBytes));
             }
             if (job.speedBps > 0) sub.append(" • ").append(FormatUtil.humanSpeed(job.speedBps));
             if (job.etaSec > 0 && Job.RUNNING.equals(job.status))
