@@ -1,0 +1,224 @@
+Mojahid Downloader — iPhone Pure Shortcut (Scriptable লাগবে না!)
+================================================================
+Developer: Mujahid
+
+এই version-এ Scriptable খুলতে হবে না। শুধু iPhone-এর নিজের
+Shortcuts app দিয়েই চলবে। YouTube/Facebook/TikTok/Instagram-এ
+Share চাপলেই "Mojahid Downloader" আসবে, quality বেছে নিলেই
+video Photos-এ download হয়ে যাবে। MP3 গান যাবে Files-এ।
+
+সহজ উপায় আগে চেষ্টা করুন
+-------------------------
+"Mojahid Downloader Pure.shortcut" file-টা iPhone-এ খুলুন →
+"Add Shortcut" চাপুন। হয়ে গেলে আর কিছু বানাতে হবে না,
+নিচের "ব্যবহার" অংশে চলে যান।
+
+Apple মাঝে মাঝে বাইরের Shortcut file নিতে চায় না (এটা Apple-এর
+নিয়ম, file-এর দোষ না)। Add Shortcut না এলে নিচের হাতে-বানানো
+নিয়মটা করুন। একবার বানালে সারাজীবন চলবে। ধীরে ধীরে, একটা
+একটা ধাপ করুন। মোটামুটি ১০-১৫ মিনিট লাগতে পারে।
+
+হাতে বানানোর নিয়ম
+==================
+
+আগে ৩টা জিনিস বুঝে নিন:
+- Action যোগ করা: নিচের search বাক্সে action-এর English নাম
+  লিখুন, তারপর নামটায় tap করুন। Action উপরে বসে যাবে।
+- Variable বসানো: যেখানে variable বসাতে বলব, সেখানে প্রথমে
+  ওই জায়গায় tap করুন, তারপর keyboard-এর উপরের সারিতে variable-এর
+  নাম (নীল রঙের) দেখলে সেটায় tap করুন। না দেখলে "Select Variable"
+  চেপে তালিকা থেকে নামটা বেছে নিন।
+- If / Menu বসালে তার "Otherwise" আর "End If / End Menu" অংশ
+  নিজে নিজেই আসে। ভিতরের action গুলো মাঝখানে বসাতে হয়।
+  নতুন action সবসময় সবার নিচে বসে, তাই ধাপের 순서 ঠিক রাখুন,
+  দরকার হলে action চেপে ধরে টেনে জায়গামতো বসান।
+
+ধাপ ০: নতুন Shortcut খুলুন
+---------------------------
+১. Shortcuts app খুলুন → উপরে ডানে + চাপুন।
+২. উপরে নামের জায়গায় tap করে নাম দিন: Mojahid Downloader
+৩. উপরে ডানদিকের (i) বাটনে tap করুন →
+   "Show in Share Sheet" চালু (সবুজ) করুন।
+   "Receive" অংশে URLs আর Text রাখুন, বাকিগুলো বন্ধ রাখুন।
+   তারপর Done / বাইরে tap করে ফিরে আসুন।
+
+ধাপ ১: Link নেওয়া
+------------------
+৪. Search-এ লিখুন: Get URLs from Input → action-টা যোগ করুন।
+   (ভিতরে "Shortcut Input" লেখা থাকবে, ওভাবেই রাখুন।)
+৫. Search-এ লিখুন: Set Variable → যোগ করুন।
+   Variable-এর নামের জায়গায় লিখুন: Link
+   (Input হিসেবে আগের "URLs" থাকবে।)
+৬. Search-এ লিখুন: If → যোগ করুন।
+   If-এর ভিতরে প্রথম জায়গায় variable বসান: Link
+   মাঝের শর্ত বেছে নিন: does not have any value
+   (মানে: Share থেকে link না এলে, যেমন home screen থেকে চালালে।)
+৭. If-এর ভিতরে (Otherwise-এর আগে) action যোগ করুন:
+   Search: Ask for Input
+   Prompt-এর জায়গায় লিখুন: Video-r link ekhane bosan:
+   Input Type বেছে নিন: URL
+৮. তার নিচে আবার Set Variable যোগ করুন, নাম: Link
+   Input হিসেবে "Provided Input" variable-টা বসান।
+   (Otherwise অংশটা খালি থাকবে, End If-ও খালি — ঠিক আছে।)
+
+ধাপ ২: Quality menu
+--------------------
+৯. Search: Choose from Menu → যোগ করুন।
+   Prompt-এর জায়গায় লিখুন: কোন quality download করবেন?
+   তারপর একে একে ৫টা item যোগ করুন (Add new item চেপে):
+     720p (সেরা, নির্ভরযোগ্য)
+     480p
+     360p (ছোট file)
+     1080p (চেষ্টা)
+     MP3 audio (গান)
+
+১০. এখন প্রতিটা item-এর নিচে (ওই item-এর অংশে) ৪টা করে
+    action বসান। নিচের ছক অনুযায়ী:
+
+    Item: 720p (সেরা, নির্ভরযোগ্য)
+      Text action, ভিতরে লিখুন: 720
+      Set Variable, নাম: Quality
+      Text action, ভিতরে লিখুন: video
+      Set Variable, নাম: Mode
+
+    Item: 480p
+      Text: 480   → Set Variable: Quality
+      Text: video → Set Variable: Mode
+
+    Item: 360p (ছোট file)
+      Text: 360   → Set Variable: Quality
+      Text: video → Set Variable: Mode
+
+    Item: 1080p (চেষ্টা)
+      Text: 1080  → Set Variable: Quality
+      Text: video → Set Variable: Mode
+
+    Item: MP3 audio (গান)
+      Text: mp3   → Set Variable: Quality
+      Text: audio → Set Variable: Mode
+
+    (Text action পেতে search-এ লিখুন: Text
+     Set Variable-এর Input হিসেবে ঠিক আগের "Text" থাকবে।)
+
+ধাপ ৩: Server-কে বলা (download link আনা)
+-----------------------------------------
+১১. Search: If → যোগ করুন।
+    প্রথম জায়গায় variable: Mode
+    শর্ত: is
+    শেষের জায়গায় লিখুন: audio
+১২. If-এর ভিতরে action যোগ করুন:
+    Search: Get Contents of URL
+    URL-এর জায়গায় হুবহু লিখুন:
+      https://api.cobalt.liubquanti.click/
+    তারপর action-এর ভিতরে "Show More" চাপুন, আর সাজান:
+      Method: POST
+      Headers-এ দুইটা যোগ করুন (Add new header):
+        Accept        → application/json
+        Content-Type  → application/json
+      Request Body: JSON
+      JSON-এর ভিতরে ৩টা field যোগ করুন (Add new field):
+        url          → এখানে Link variable বসান
+        downloadMode → audio
+        audioFormat  → mp3
+১৩. তার নিচে Set Variable যোগ করুন, নাম: Response
+১৪. এবার Otherwise অংশে আবার একই Get Contents of URL বসান।
+    সহজ উপায়: আগের Get Contents of URL action-টা চেপে ধরুন →
+    Duplicate চাপুন → নতুনটা টেনে Otherwise-এর নিচে বসান।
+    তারপর শুধু JSON field গুলো বদলে দিন:
+      url          → Link variable (আগের মতোই)
+      videoQuality → Quality variable
+    (downloadMode আর audioFormat field দুটো মুছে দিন —
+     field-এর পাশের লাল চিহ্ন চেপে Delete করুন।)
+    URL, Method POST, Headers আগের মতোই থাকবে।
+১৫. তার নিচে Set Variable যোগ করুন, নাম: Response
+
+ধাপ ৪: আসল download link বের করা
+---------------------------------
+১৬. Search: Get Dictionary Value → যোগ করুন।
+    Key-এর জায়গায় লিখুন: status
+    Dictionary হিসেবে Response variable বসান।
+    (Action-টা পড়তে হবে এমন: Get value for status in Response)
+১৭. Set Variable, নাম: Status
+১৮. Search: If → যোগ করুন।
+    variable: Status, শর্ত: is, লিখুন: picker
+১৯. If-এর ভিতরে পরপর যোগ করুন:
+    ক) Get Dictionary Value, Key: picker, Dictionary: Response
+    খ) Search: Get Item from List → First Item বেছে নিন
+    গ) Get Dictionary Value, Key: url
+       (Dictionary হিসেবে আগের "Item from List" থাকবে)
+    ঘ) Set Variable, নাম: FileURL
+২০. Otherwise অংশে যোগ করুন:
+    ক) Get Dictionary Value, Key: url, Dictionary: Response
+    খ) Set Variable, নাম: FileURL
+
+ধাপ ৫: না হলে জানানো
+---------------------
+২১. Search: If → যোগ করুন।
+    variable: FileURL, শর্ত: does not have any value
+২২. If-এর ভিতরে যোগ করুন:
+    Search: Show Alert
+    Title: Mojahid Downloader
+    Message: Download holo na. Abar chesta korun, 720p diye
+             try korun. Private video download hobe na.
+    "Show Cancel Button" বন্ধ রাখুন।
+২৩. তার নিচে যোগ করুন:
+    Search: Stop This Shortcut
+
+ধাপ ৬: File download করে save করা
+----------------------------------
+২৪. Search: Get Contents of URL → যোগ করুন।
+    URL-এর জায়গায় FileURL variable বসান।
+    (Method GET-ই থাকবে, আর কিছু বদলাতে হবে না।)
+২৫. Set Variable, নাম: MediaFile
+২৬. Search: If → যোগ করুন।
+    variable: Mode, শর্ত: is, লিখুন: audio
+২৭. If-এর ভিতরে যোগ করুন:
+    Search: Save File
+    Input হিসেবে MediaFile variable বসান।
+    "Ask Where to Save" চালু রাখুন (MP3 কোথায় রাখবেন,
+    download-এর সময় নিজে বেছে নিতে পারবেন)।
+২৮. Otherwise অংশে যোগ করুন:
+    Search: Save to Photo Album
+    Input হিসেবে MediaFile variable বসান।
+    Album: Recents রাখুন।
+২৯. সবার শেষে যোগ করুন:
+    Search: Show Notification
+    Title: Mojahid Downloader
+    Body: Download শেষ ✅ Video হলে Photos-এ, MP3 হলে Files-এ।
+৩০. উপরে Done চাপুন। বানানো শেষ! 🎉
+
+ব্যবহার
+-------
+১. YouTube/Facebook/TikTok/Instagram-এ ভিডিও খুলুন → Share চাপুন।
+২. List-এ "Mojahid Downloader" চাপুন।
+   (প্রথমবার list-এ না দেখলে নিচে "Edit Actions" / More-এ গিয়ে
+    Mojahid Downloader চালু করে দিন।)
+৩. Quality বেছে নিন। 720p সবচেয়ে নির্ভরযোগ্য।
+৪. একটু অপেক্ষা করুন, download শেষ হলে notification আসবে।
+   Video পাবেন Photos app-এ। MP3 হলে কোথায় save করবেন জিজ্ঞেস
+   করবে, Files-এর পছন্দের folder বেছে নিন।
+৫. Home screen থেকে চালালে link বসাতে বলবে — link paste করে
+   OK চাপলেই হবে।
+৬. Home screen-এ icon রাখতে: Shortcuts app-এ এই Shortcut-এর
+   ... মেনু → Add to Home Screen → Add।
+
+জানা দরকার (সৎ কথা)
+-------------------
+- Scriptable ছাড়া সুন্দর app-এর মতো screen, YouTube search আর
+  "আমার ভিডিও" library পাওয়া যাবে না — শুধু এই menu-টাই আসবে।
+  ওগুলো চাইলে Scriptable version-টা ব্যবহার করতে হবে।
+- Download একটা free public server (cobalt) দিয়ে হয়। Server
+  ব্যস্ত থাকলে মাঝে মাঝে fail হতে পারে — একটু পরে আবার চেষ্টা
+  করুন, 720p দিয়ে try করুন। 1080p সব ভিডিওতে হয় না।
+- 4K, turbo speed, background download iPhone-এ হবে না —
+  ওগুলো Android version-এর সুবিধা।
+- বড় file (লম্বা ভিডিও) হলে iPhone-এর memory-তে আটকে যেতে
+  পারে। Download চলার সময় Shortcut খোলা রাখুন, screen lock
+  করবেন না।
+- MP3 Photos-এ যাবে না, Files-এ যাবে — এটা Apple-এর নিয়ম।
+- Private ভিডিও বা login লাগে এমন ভিডিও download হবে না।
+  কারো password কোথাও দিতে হবে না।
+- প্রথমবার Photos-এ save করার সময় iPhone অনুমতি চাইতে পারে —
+  Allow চাপুন।
+
+Developer: Mujahid

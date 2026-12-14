@@ -31,3 +31,13 @@ guarantee (QuickLook/HTML5 limits), public-server reliability varies.
 Update check: the script fetches `ios/ios-version.json` from the GitHub repo
 (graceful 404 = no message) and offers the new script when `versionCode`
 increases.
+
+## Pure Shortcut version (no Scriptable)
+Mojahid asked for iOS without opening Scriptable. `Mojahid Downloader Pure.shortcut`
+(unsigned plist, 64 actions, built by build_pure_shortcut.py) does everything natively:
+share-sheet URL (or Ask for Input) -> quality menu (720/480/360/1080/MP3) ->
+cobalt POST (api.cobalt.liubquanti.click, live-tested 2026-12-14: YouTube 720p + MP3 tunnel OK) ->
+url/picker parse -> download -> Save to Photo Album / Save File (MP3) -> notification.
+Apple may refuse unsigned import; `iPhone-Pure-Shortcut-Guide.txt` is the foolproof
+manual-build guide (exact English action names + simple Bengali). Limits: menu only
+(no search/library/pretty UI), server-dependent, large-file memory, MP3 -> Files.
