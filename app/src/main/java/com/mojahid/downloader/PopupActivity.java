@@ -297,7 +297,10 @@ public class PopupActivity extends Activity {
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         headTexts.addView(title);
-        StringBuilder sub = new StringBuilder(UrlUtil.platformName(meta.url));
+        StringBuilder sub = new StringBuilder();
+        if (meta.uploader != null && !meta.uploader.trim().isEmpty())
+            sub.append(meta.uploader.trim()).append(" • ");
+        sub.append(UrlUtil.platformName(meta.url));
         if (meta.durationSec > 0)
             sub.append(" • ").append(FormatUtil.humanDuration(meta.durationSec));
         sub.append(" • Mojahid Downloader");
@@ -463,7 +466,7 @@ public class PopupActivity extends Activity {
     }
 
     private void startDownload(VideoMeta meta, Fmt fmt) {
-        Job job = DownloadService.newJob(meta.downloadUrl, meta.title, meta.thumbnail, fmt);
+        Job job = DownloadService.newJob(meta.downloadUrl, meta.title, meta.thumbnail, fmt, meta.uploader);
         DownloadService.enqueue(this, job);
         toast("Download শুরু হয়েছে — " + job.formatLabel
                 + "। ভিডিও দেখতে থাকুন, পিছনে download চলবে ✓");
@@ -489,7 +492,8 @@ public class PopupActivity extends Activity {
             String diag = Errors.diagnostics(
                     url == null ? "Shared file" : UrlUtil.platformName(url),
                     "popup format check", raw,
-                    Updater.currentVersionName(this), Engine.version(this));
+                    Updater.currentVersionName(this), Engine.version(this)
+                            + " | " + InfoFetcher.timingsSummary());
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("diagnostics", diag));
             toast("Copy হয়েছে ✓");

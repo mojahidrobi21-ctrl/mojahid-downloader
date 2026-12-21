@@ -69,3 +69,15 @@ over GitHub's 100 MB single-file limit — that is why split base64 parts
 are used. The updater stream-decodes parts in constant memory and
 verifies SHA-256 + package + versionCode before installing, so a
 corrupt/missing part can never install a broken APK.
+
+## v1.3 publish (prepared 2026-12-21, not yet pushed)
+
+- `releases/v1.3/part-001.b64` … `part-016.b64` (each ≤9.6 MB,
+  round-trip SHA verified against the signed v1.3 APK)
+- `version.json` = versionCode 4 / 1.3 with `apk_parts`, `apk_sha256`,
+  `apk_size`, Bengali notes
+- Source updated to v1.3 (YouTube-app style feed, channel names,
+  instant cached feed/search, tap-to-play)
+- Old `releases/v1.2/` staging removed (never pushed).
+- Push order: source → parts (1 per push) → `version.json` LAST.
+  Until then in-app update is not live and v1.3 is a manual install.

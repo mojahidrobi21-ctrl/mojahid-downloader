@@ -245,6 +245,150 @@ public class Tests {
         eq(99L, p2.etaSec, "aria2 eta parsed");
         eq(34L * 1024 * 1024, p2.totalBytes, "aria2 total parsed");
 
+
+        // ---- YouTube feed formatting (v1.3) ----
+        eq("১২৩", YtFormat.bnDigits("123"), "bengali digits");
+        eq("", YtFormat.views(0), "views unknown omitted");
+        eq("৯৫০ views", YtFormat.views(950), "views hundreds");
+        eq("১২ হাজার views", YtFormat.views(12400), "views thousands");
+        eq("১২ লাখ views", YtFormat.views(1200000), "views lakh");
+        eq("২.৫ কোটি views", YtFormat.views(25000000), "views crore");
+        long now = 1_700_000_000_000L;
+        eq("", YtFormat.age(0, now), "age unknown omitted");
+        eq("৩০ মিনিট আগে", YtFormat.age(now / 1000 - 1800, now), "age minutes");
+        eq("৫ ঘণ্টা আগে", YtFormat.age(now / 1000 - 5 * 3600, now), "age hours");
+        eq("৩ দিন আগে", YtFormat.age(now / 1000 - 3 * 86400, now), "age days");
+        eq("২ মাস আগে", YtFormat.age(now / 1000 - 60 * 86400, now), "age months");
+        eq("১ বছর আগে", YtFormat.age(now / 1000 - 400 * 86400, now), "age years");
+        eq("চ্যানেল • ১২ লাখ views • ৩ দিন আগে",
+                YtFormat.subLine("চ্যানেল", 1200000, now / 1000 - 3 * 86400, now),
+                "card subline channel+views+age");
+        eq("চ্যানেল", YtFormat.subLine("চ্যানেল", 0, 0, now),
+                "card subline channel only");
+        eq("", YtFormat.subLine("", 0, 0, now), "card subline empty");
+        eq("চ", YtFormat.channelInitial("চ্যানেল"), "avatar initial bengali");
+        eq("A", YtFormat.channelInitial("abc tv"), "avatar initial latin");
+        eq("▶", YtFormat.channelInitial(""), "avatar initial fallback");
+        isTrue(YtFormat.channelColorIndex("চ্যানেল")
+                == YtFormat.channelColorIndex("চ্যানেল"), "avatar colour stable");
+        eq("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg",
+                YtFormat.smallThumb("dQw4w9WgXcQ", "big.jpg"), "mq thumbnail");
+        eq("big.jpg", YtFormat.smallThumb("", "big.jpg"), "thumb fallback");
+        eq("বাংলা গান", YtFormat.queryKey("  বাংলা   গান "), "query key spaces");
+        eq("abc def", YtFormat.queryKey("ABC  Def"), "query key case");
+        isTrue(YtFormat.cacheFresh(now - 1000, now, 86400000), "cache fresh");
+        isTrue(!YtFormat.cacheFresh(now - 90000000, now, 86400000), "cache stale");
+        isTrue(!YtFormat.cacheFresh(0, now, 86400000), "cache absent");
+        long exp = now / 1000 + 3600;
+        eq(now + 25L * 60 * 1000,
+                YtFormat.streamCacheUntilMs(
+                        "https://x.googlevideo.com/v?expire=" + exp, now),
+                "stream cache capped 25min");
+        eq(now + 10L * 60 * 1000,
+                YtFormat.streamCacheUntilMs("https://example.com/v", now),
+                "stream cache default 10min");
+
+
+        // Innertube parsers (fast path)
+        eq(2, Innertube.parseSuggest(
+                "[\"rito\",[\"rito riba\",\"rito riba song\"]]").size(),
+                "suggest parse");
+        isTrue(Innertube.parseSuggest("x").isEmpty(), "suggest garbage");
+        eq(3723.0, Innertube.parseDuration("1:02:03"), "duration hms");
+        eq(16421425L, Innertube.parseViews("16,421,425 views"), "views text");
+        eq(1600000L, Innertube.parseViews("1.6M views"), "views short");
+        isTrue(Innertube.parseAge("3 days ago", 1700000000L)
+                == 1700000000L - 3 * 86400, "age parse");
+        eq("aqz-KE-bpKQ", Innertube.videoIdOf(
+                "https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=5"),
+                "videoId watch");
+        String searchJson = "{\"contents\":[{\"videoRenderer\":{"
+                + "\"videoId\":\"vid12345678\","
+                + "\"title\":{\"runs\":[{\"text\":\"গান নাম\"}]},"
+                + "\"longBylineText\":{\"runs\":[{\"text\":\"চ্যানেল\"}]},"
+                + "\"lengthText\":{\"simpleText\":\"3:16\"},"
+                + "\"viewCountText\":{\"simpleText\":\"1,234,567 views\"},"
+                + "\"publishedTimeText\":{\"simpleText\":\"2 weeks ago\"}}}]}";
+        List<Innertube.Item> items = Innertube.parseItems(
+                new org.json.JSONObject(searchJson), 10);
+        eq(1, items.size(), "innertube items");
+        eq("চ্যানেল", items.get(0).channel, "innertube channel");
+        String playerJson = "{\"playabilityStatus\":{\"status\":\"OK\"},"
+                + "\"streamingData\":{\"expiresInSeconds\":\"21540\","
+                + "\"formats\":[{\"itag\":18,\"height\":360,"
+                + "\"url\":\"https://v/18\"},{\"itag\":22,\"height\":720,"
+                + "\"url\":\"https://v/22\"}],"
+                + "\"adaptiveFormats\":[{\"mimeType\":\"audio/mp4\","
+                + "\"bitrate\":128000,\"url\":\"https://v/a\"}]}}";
+        eq("https://v/18", Innertube.parsePlayer(
+                new org.json.JSONObject(playerJson), false).url,
+                "player picks 360 low-first");
+        eq("https://v/a", Innertube.parsePlayer(
+                new org.json.JSONObject(playerJson), true).url, "player audio");
+        isTrue(Innertube.parsePlayer(new org.json.JSONObject(
+                "{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\"}}"),
+                false) == null, "player bot-blocked null");
+
+        String qJson = "{\"playabilityStatus\":{\"status\":\"OK\"},"
+                + "\"streamingData\":{\"expiresInSeconds\":\"21540\","
+                + "\"formats\":[{\"itag\":18,\"height\":360,\"fps\":30,"
+                + "\"mimeType\":\"video/mp4; codecs=avc1\",\"url\":\"https://v/360\"}],"
+                + "\"adaptiveFormats\":[{\"height\":1080,\"fps\":30,"
+                + "\"mimeType\":\"video/mp4; codecs=avc1\",\"url\":\"https://v/1080\"},"
+                + "{\"height\":144,\"fps\":30,\"mimeType\":\"video/mp4\","
+                + "\"url\":\"https://v/144\"},{\"mimeType\":\"audio/mp4\","
+                + "\"bitrate\":128000,\"url\":\"https://v/a\"}]}}";
+        java.util.List<Innertube.Quality> qs = Innertube.parseQualities(
+                new org.json.JSONObject(qJson));
+        eq(3, qs.size(), "qualities count");
+        eq("1080p", qs.get(0).label, "qualities top");
+        eq("https://v/a", qs.get(0).audioUrl, "qualities adaptive audio");
+        eq("", qs.get(1).audioUrl, "qualities progressive");
+
+        // Channel logo + lockup (related) parsing
+        String avJson = "{\"videoRenderer\":{\"videoId\":\"vid12345678\","
+                + "\"title\":{\"runs\":[{\"text\":\"T\"}]},"
+                + "\"ownerText\":{\"runs\":[{\"text\":\"Play DMF\","
+                + "\"navigationEndpoint\":{\"browseEndpoint\":"
+                + "{\"browseId\":\"UC1234567890\"}}}]},"
+                + "\"channelThumbnailSupportedRenderers\":"
+                + "{\"channelThumbnailWithLinkRenderer\":{\"thumbnail\":"
+                + "{\"thumbnails\":[{\"url\":\"https://yt3.ggpht.com/x=s68\","
+                + "\"width\":68}]},\"navigationEndpoint\":"
+                + "{\"browseEndpoint\":{\"browseId\":\"UC1234567890\"}}}}}}";
+        java.util.List<Innertube.Item> avItems =
+                Innertube.parseItems(new org.json.JSONObject(avJson), 10);
+        eq("https://yt3.ggpht.com/x=s68", avItems.get(0).avatarUrl,
+                "avatar parse");
+        eq("UC1234567890", avItems.get(0).channelId, "channelId parse");
+        String lockJson = "{\"lockupViewModel\":{"
+                + "\"contentId\":\"abc12345678\","
+                + "\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\","
+                + "\"contentImage\":{\"badges\":[{\"text\":\"36:15\"}]},"
+                + "\"metadata\":{\"lockupMetadataViewModel\":{"
+                + "\"title\":{\"content\":\"Related Song\"},"
+                + "\"image\":{\"decoratedAvatarViewModel\":{"
+                + "\"avatar\":{\"avatarViewModel\":{\"image\":"
+                + "{\"sources\":[{\"url\":\"https://yt3.ggpht.com/y=s68\"}]}}},"
+                + "\"a11yLabel\":\"Go to channel Moner Sur\"}},"
+                + "\"metadata\":{\"contentMetadataViewModel\":"
+                + "{\"metadataRows\":[{\"metadataParts\":"
+                + "[{\"text\":{\"content\":\"Moner Sur\"}}]},"
+                + "{\"metadataParts\":[{\"text\":{\"content\":\"663K\"},"
+                + "\"accessibilityLabel\":\"663 thousand views\"},"
+                + "{\"text\":{\"content\":\"3w ago\"},"
+                + "\"accessibilityLabel\":\"3 weeks ago\"}]}]}}}}}}";
+        java.util.List<Innertube.Item> lockItems =
+                Innertube.parseItems(new org.json.JSONObject(lockJson), 10);
+        eq(1, lockItems.size(), "lockup items");
+        eq("Related Song", lockItems.get(0).title, "lockup title");
+        eq("Moner Sur", lockItems.get(0).channel, "lockup channel");
+        eq("https://yt3.ggpht.com/y=s68", lockItems.get(0).avatarUrl,
+                "lockup avatar");
+        eq(663000L, lockItems.get(0).viewCount, "lockup views");
+        eq(2175.0, lockItems.get(0).durationSec, "lockup duration");
+
+
         System.out.println(checks + " checks, " + failures + " failures");
         if (failures > 0) System.exit(1);
         System.out.println("ALL TESTS PASSED");

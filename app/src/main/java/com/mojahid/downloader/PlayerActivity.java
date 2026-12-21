@@ -23,6 +23,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -56,6 +58,9 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_INDEX = "index";
     public static final String EXTRA_AUDIO = "audio";
     public static final String EXTRA_THUMBS = "thumbs";
+    /** Stream mode: page URL to resolve inside the player (tap = play). */
+    public static final String EXTRA_PAGE_URL = "page_url";
+    public static final String EXTRA_CHANNEL = "channel";
 
     private PlayerView playerView;
     private MediaController controller;
@@ -71,7 +76,13 @@ public class PlayerActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable sleepRunnable;
     private String currentUri;
+    private FrameLayout rootLayout;
+    private FrameLayout streamOverlay;
+    private volatile boolean destroyed = false;
     private AudioManager audioManager;
+    private boolean swipeScrubbing = false;
+    private float swipeDownX = 0, swipeDownY = 0;
+    private long swipeStartPosMs = 0, scrubPreviewMs = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -84,6 +95,16 @@ public class PlayerActivity extends Activity {
         ArrayList<String> thumbs = getIntent().getStringArrayListExtra(EXTRA_THUMBS);
         int index = getIntent().getIntExtra(EXTRA_INDEX, 0);
         audioMode = getIntent().getBooleanExtra(EXTRA_AUDIO, false);
+        String pageUrl = getIntent().getStringExtra(EXTRA_PAGE_URL);
+        String channel = getIntent().getStringExtra(EXTRA_CHANNEL);
+        if (pageUrl != null && !pageUrl.isEmpty()) {
+            // Tap = play: player opens instantly with thumbnail + spinner,
+            // stream URL resolves here (cached when re-tapped).
+            buildUi(titles, 0);
+            showStreamLoading(titles, thumbs, channel);
+            resolveStream(pageUrl, titles, thumbs, channel);
+            return;
+        }
         if (uris == null || uris.isEmpty()) {
             finish();
             return;
@@ -94,6 +115,7 @@ public class PlayerActivity extends Activity {
         PlaybackService.queueUris = uris;
         PlaybackService.queueTitles = titles == null ? new ArrayList<>() : titles;
         PlaybackService.queueThumbs = thumbs == null ? new ArrayList<>() : thumbs;
+        PlaybackService.queueArtists = new ArrayList<>();
         PlaybackService.queueIndex = index;
         PlaybackService.startPositionMs = savedPosition(currentUri);
         Intent svc = new Intent(this, PlaybackService.class).setAction("LOAD_QUEUE");
@@ -105,6 +127,7 @@ public class PlayerActivity extends Activity {
 
     private void buildUi(List<String> titles, int index) {
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         root.setBackgroundColor(Color.BLACK);
 
         playerView = new PlayerView(this);
@@ -141,6 +164,19 @@ public class PlayerActivity extends Activity {
         Button speed = barButton("1x");
         speed.setOnClickListener(v -> showSpeedDialog(speed));
         topBar.addView(speed);
+
+        Button rotate = barButton("⛶ Rotate");
+        rotate.setOnClickListener(v -> {
+            int cur = getRequestedOrientation();
+            boolean landscape = cur
+                    == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    || cur == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+            setRequestedOrientation(landscape
+                    ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            hint(landscape ? "Portrait" : "Landscape (fullscreen)");
+        });
+        topBar.addView(rotate);
 
         Button aspect = barButton("⛶");
         aspect.setOnClickListener(v -> cycleAspect());
@@ -273,6 +309,134 @@ public class PlayerActivity extends Activity {
         return b;
     }
 
+    // ---------------- stream mode (tap = play) ----------------
+
+    private void showStreamLoading(List<String> titles, List<String> thumbs,
+                                   String channel) {
+        streamOverlay = new FrameLayout(this);
+        streamOverlay.setBackgroundColor(Color.BLACK);
+        if (thumbs != null && !thumbs.isEmpty() && !thumbs.get(0).isEmpty()) {
+            ImageView img = new ImageView(this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setAlpha(0.55f);
+            streamOverlay.addView(img, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            loadStreamThumb(thumbs.get(0), img);
+        }
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER_HORIZONTAL);
+        center.setPadding(dp(24), dp(24), dp(24), dp(24));
+        center.addView(new ProgressBar(this));
+        TextView msg = new TextView(this);
+        msg.setText("ভিডিও চালু হচ্ছে…");
+        msg.setTextColor(Color.WHITE);
+        msg.setTextSize(16);
+        msg.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        msg.setGravity(Gravity.CENTER);
+        msg.setPadding(0, dp(14), 0, 0);
+        center.addView(msg);
+        if (titles != null && !titles.isEmpty()) {
+            TextView t = new TextView(this);
+            t.setText(titles.get(0));
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(14);
+            t.setGravity(Gravity.CENTER);
+            t.setMaxLines(2);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setPadding(0, dp(8), 0, 0);
+            center.addView(t);
+        }
+        if (channel != null && !channel.isEmpty()) {
+            TextView c = new TextView(this);
+            c.setText(channel);
+            c.setTextColor(Color.parseColor("#aaaaaa"));
+            c.setTextSize(13);
+            c.setGravity(Gravity.CENTER);
+            c.setPadding(0, dp(4), 0, 0);
+            center.addView(c);
+        }
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.CENTER;
+        streamOverlay.addView(center, clp);
+        rootLayout.addView(streamOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void loadStreamThumb(String url, ImageView img) {
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                        new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                try (java.io.InputStream in = conn.getInputStream()) {
+                    android.graphics.Bitmap bmp =
+                            android.graphics.BitmapFactory.decodeStream(in);
+                    if (bmp != null) handler.post(() -> img.setImageBitmap(bmp));
+                }
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    private void resolveStream(String pageUrl, List<String> titles,
+                               List<String> thumbs, String channel) {
+        new Thread(() -> {
+            try {
+                String stream = InfoFetcher.streamUrl(this, pageUrl);
+                handler.post(() -> {
+                    if (destroyed) return;
+                    currentUri = stream;
+                    ArrayList<String> uris = new ArrayList<>();
+                    uris.add(stream);
+                    PlaybackService.queueUris = uris;
+                    PlaybackService.queueTitles =
+                            titles == null ? new ArrayList<>() : titles;
+                    PlaybackService.queueThumbs =
+                            thumbs == null ? new ArrayList<>() : thumbs;
+                    ArrayList<String> artists = new ArrayList<>();
+                    artists.add(channel == null ? "" : channel);
+                    PlaybackService.queueArtists = artists;
+                    PlaybackService.queueIndex = 0;
+                    PlaybackService.startPositionMs = 0;
+                    startService(new Intent(this, PlaybackService.class)
+                            .setAction("LOAD_QUEUE"));
+                    if (streamOverlay != null) {
+                        rootLayout.removeView(streamOverlay);
+                        streamOverlay = null;
+                    }
+                    connectController();
+                });
+            } catch (Exception e) {
+                String raw = String.valueOf(e.getMessage());
+                handler.post(() -> {
+                    if (destroyed) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle("ভিডিও চালানো যায়নি")
+                            .setMessage(Errors.friendly(raw)
+                                    + "\n\nকারণ (Muse-কে পাঠান):\n"
+                                    + Innertube.lastPlayerLog
+                                    + "\n\nDownload করে তারপর চালাতে পারবেন।")
+                            .setPositiveButton("আবার চেষ্টা করুন",
+                                    (d, w) -> resolveStream(pageUrl, titles,
+                                            thumbs, channel))
+                            .setNeutralButton("↓ Download", (d, w) -> {
+                                Intent i = new Intent(this, PopupActivity.class);
+                                i.putExtra(PopupActivity.EXTRA_URL, pageUrl);
+                                startActivity(i);
+                                finish();
+                            })
+                            .setNegativeButton("ফিরে যান", (d, w) -> finish())
+                            .show();
+                });
+            }
+        }).start();
+    }
+
     private void connectController() {
         SessionToken token = new SessionToken(this,
                 new ComponentName(this, PlaybackService.class));
@@ -338,10 +502,40 @@ public class PlayerActivity extends Activity {
                     }
 
                     @Override
+                    public void onLongPress(MotionEvent e) {
+                        if (controller != null && !locked) {
+                            controller.setPlaybackSpeed(2f);
+                            hint("⏩ 2x speed (ধরে রাখুন)");
+                        }
+                    }
+
+                    @Override
                     public boolean onScroll(MotionEvent e1, MotionEvent e2,
                                             float distanceX, float distanceY) {
                         if (locked || e1 == null) return false;
                         int width = playerView.getWidth();
+                        float totalDx = e2.getX() - swipeDownX;
+                        float totalDy = e2.getY() - swipeDownY;
+                        if (controller != null
+                                && controller.getDuration() > 0
+                                && (swipeScrubbing
+                                    || (Math.abs(totalDx) > 60
+                                        && Math.abs(totalDx)
+                                            > Math.abs(totalDy) * 1.5f))) {
+                            swipeScrubbing = true;
+                            long dur = controller.getDuration();
+                            scrubPreviewMs = SeekMath.swipePosition(
+                                    swipeStartPosMs, totalDx, width, dur);
+                            hint((scrubPreviewMs >= swipeStartPosMs
+                                    ? "⏩ " : "⏪ ")
+                                    + SeekMath.fmtTime(scrubPreviewMs)
+                                    + " / " + SeekMath.fmtTime(dur)
+                                    + "  (" + SeekMath.fmtDelta(
+                                        scrubPreviewMs - swipeStartPosMs)
+                                    + ")");
+                            playerView.showController();
+                            return true;
+                        }
                         int height = playerView.getHeight();
                         if (height == 0) return false;
                         float fraction = distanceY / height; // swipe up = positive
@@ -355,6 +549,23 @@ public class PlayerActivity extends Activity {
                 });
         playerView.setOnTouchListener((v, event) -> {
             if (locked) return true;
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                swipeDownX = event.getX();
+                swipeDownY = event.getY();
+                swipeScrubbing = false;
+                swipeStartPosMs = controller != null
+                        ? controller.getCurrentPosition() : 0;
+            }
+            if ((event.getAction() == MotionEvent.ACTION_UP
+                    || event.getAction() == MotionEvent.ACTION_CANCEL)
+                    && swipeScrubbing) {
+                swipeScrubbing = false;
+                if (controller != null
+                        && event.getAction() == MotionEvent.ACTION_UP) {
+                    controller.seekTo(scrubPreviewMs);
+                }
+                return true;
+            }
             boolean handled = detector.onTouchEvent(event);
             // Let PlayerView handle single taps (show/hide controls).
             return handled && event.getAction() != MotionEvent.ACTION_UP
@@ -424,13 +635,26 @@ public class PlayerActivity extends Activity {
     }
 
     private void showSpeedDialog(Button speedBtn) {
-        float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
-        String[] labels = {"0.5x", "0.75x", "1x (স্বাভাবিক)", "1.25x", "1.5x", "2x"};
+        float[] speeds = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f,
+                2f, 2.5f, 3f};
+        String[] labels = {"0.25x", "0.5x", "0.75x", "1x (স্বাভাবিক)",
+                "1.25x", "1.5x", "1.75x", "2x", "2.5x", "3x",
+                "⏩ ৩০ সেকেন্ড টানুন", "⏩ ১ মিনিট টানুন",
+                "⏩ ৫ মিনিট টানুন", "⏪ ৩০ সেকেন্ড পিছনে"};
         new AlertDialog.Builder(this)
-                .setTitle("Playback speed")
+                .setTitle("Speed / টানা")
                 .setItems(labels, (d, which) -> {
-                    if (controller != null) controller.setPlaybackSpeed(speeds[which]);
-                    speedBtn.setText(labels[which].replace(" (স্বাভাবিক)", ""));
+                    if (controller == null) return;
+                    if (which < speeds.length) {
+                        controller.setPlaybackSpeed(speeds[which]);
+                        speedBtn.setText(labels[which]
+                                .replace(" (স্বাভাবিক)", ""));
+                    } else {
+                        long jump = which == 10 ? 30000
+                                : which == 11 ? 60000
+                                : which == 12 ? 300000 : -30000;
+                        seekBy(jump);
+                    }
                 })
                 .show();
     }
@@ -607,6 +831,7 @@ public class PlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
         savePosition();
         if (controllerFuture != null) {
             MediaController.releaseFuture(controllerFuture);

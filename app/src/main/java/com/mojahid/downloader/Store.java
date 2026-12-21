@@ -84,6 +84,32 @@ public final class Store {
         prefs.edit().putString("yt_recent", arr.toString()).apply();
     }
 
+    // ---- Library channel names (saved file name -> channel) ----
+    public static void putLibraryChannel(String savedName, String channel) {
+        if (savedName == null || channel == null || channel.trim().isEmpty()) return;
+        try {
+            JSONObject map = new JSONObject(prefs.getString("lib_channels", "{}"));
+            map.put(savedName, channel.trim());
+            // Keep the map bounded.
+            while (map.length() > 300) {
+                java.util.Iterator<String> it = map.keys();
+                if (!it.hasNext()) break;
+                map.remove(it.next());
+            }
+            prefs.edit().putString("lib_channels", map.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static String libraryChannel(String savedName) {
+        if (savedName == null) return "";
+        try {
+            return new JSONObject(prefs.getString("lib_channels", "{}"))
+                    .optString(savedName, "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     // ---- Jobs / history ----
     public static synchronized List<Job> loadJobs() {
         List<Job> out = new ArrayList<>();

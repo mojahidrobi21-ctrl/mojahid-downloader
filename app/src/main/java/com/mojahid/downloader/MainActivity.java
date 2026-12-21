@@ -67,7 +67,16 @@ public class MainActivity extends Activity {
     private String currentTab = "home";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService bg = Executors.newCachedThreadPool();
-    private final Map<String, Bitmap> thumbCache = new HashMap<>();
+    private final Map<String, Bitmap> thumbCache =
+            java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(
+                                Map.Entry<String, Bitmap> eldest) {
+                            return size() > 60;
+                        }
+                    });
+    private final ExecutorService thumbBg = Executors.newFixedThreadPool(4);
     private LinearLayout downloadsList;
     private List<Library.Item> lastLibrary = new java.util.ArrayList<>();
     private boolean downloadsVisible = false;
@@ -79,6 +88,7 @@ public class MainActivity extends Activity {
         buildUi();
         requestNotificationPermission();
         showHome();
+        prefetchYoutubeFeed();
         handleIntent(getIntent());
         autoCheckUpdate();
     }
@@ -548,7 +558,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 7);
         }
         requestNotificationPermission();
-        Job job = DownloadService.newJob(meta.downloadUrl, meta.title, meta.thumbnail, fmt);
+        Job job = DownloadService.newJob(meta.downloadUrl, meta.title, meta.thumbnail, fmt, meta.uploader);
         DownloadService.enqueue(this, job);
         toast("Download শুরু হয়েছে — " + job.formatLabel);
         showDownloads();
@@ -569,7 +579,8 @@ public class MainActivity extends Activity {
         Button copy = btn("সমস্যার তথ্য copy করুন (Muse-কে পাঠাতে)", C_CARD, C_TEXT);
         copy.setOnClickListener(v -> {
             String diag = Errors.diagnostics(UrlUtil.platformName(url), "format check",
-                    raw, Updater.currentVersionName(this), Engine.version(this));
+                    raw, Updater.currentVersionName(this), Engine.version(this)
+                            + " | " + InfoFetcher.timingsSummary());
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("diagnostics", diag));
             toast("Copy হয়েছে ✓");
@@ -591,41 +602,32 @@ public class MainActivity extends Activity {
 
 
 
-    /** Home "আজকের জনপ্রিয়": real ytsearch preset, cached, honest offline. */
+    /** Home "আজকের জনপ্রিয়": cached instantly, refreshed behind. */
     private void loadPopular(LinearLayout box) {
         List<InfoFetcher.SearchResult> cached =
-                InfoFetcher.searchResultsFromJson(Store.popularCache());
-        boolean stale = System.currentTimeMillis() - Store.popularCacheAt()
-                > 6 * 60 * 60 * 1000L;
-        if (!cached.isEmpty()) {
-            for (InfoFetcher.SearchResult r : cached) box.addView(ytResultRow(r));
-            if (!stale) return;
+                InfoFetcher.cachedSearch(this, YT_FEED_QUERY);
+        if (cached != null && !cached.isEmpty()) {
+            for (InfoFetcher.SearchResult r : cached) box.addView(ytCard(r));
+            long age = InfoFetcher.searchCacheAgeMs(this, YT_FEED_QUERY);
+            if (age >= 0 && age < 6 * 60 * 60 * 1000L) return;
         } else {
             box.addView(tv("জনপ্রিয় ভিডিও আনা হচ্ছে…", 13, C_MUTED, false));
         }
         bg.execute(() -> {
             try {
                 List<InfoFetcher.SearchResult> results = InfoFetcher.searchYoutube(
-                        this, "বাংলাদেশ জনপ্রিয় ভিডিও", 10);
-                if (!results.isEmpty()) {
-                    Store.setPopularCache(InfoFetcher.searchResultsToJson(results));
-                }
+                        this, YT_FEED_QUERY, 10);
                 ui(() -> {
-                    if (!"home".equals(currentTab)) return;
+                    if (!"home".equals(currentTab) || results.isEmpty()) return;
                     box.removeAllViews();
-                    if (results.isEmpty() && cached.isEmpty()) {
-                        box.addView(popularError(box));
-                    } else {
-                        List<InfoFetcher.SearchResult> show =
-                                results.isEmpty() ? cached : results;
-                        for (InfoFetcher.SearchResult r : show) {
-                            box.addView(ytResultRow(r));
-                        }
+                    for (InfoFetcher.SearchResult r : results) {
+                        box.addView(ytCard(r));
                     }
                 });
             } catch (Exception e) {
                 ui(() -> {
-                    if (!"home".equals(currentTab) || !cached.isEmpty()) return;
+                    if (!"home".equals(currentTab)
+                            || (cached != null && !cached.isEmpty())) return;
                     box.removeAllViews();
                     box.addView(popularError(box));
                 });
@@ -651,241 +653,505 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    // ---------------- YouTube section (search, no sign-in) ----------------
+    // ---------------- YouTube section (YouTube-app style, instant) ----------------
 
-    private LinearLayout ytResults;
+    private static final int YT_BG = Color.parseColor("#0f0f0f");
+    private static final int YT_CHIP = Color.parseColor("#272727");
+    private static final int YT_MUTED = Color.parseColor("#aaaaaa");
+    private static final int YT_GREEN = Color.parseColor("#22c55e");
+    private static final String YT_FEED_QUERY = "বাংলাদেশ জনপ্রিয় ভিডিও";
+    private static final String[][] YT_CATS = {
+            {"সব", YT_FEED_QUERY},
+            {"গান", "বাংলা গান"},
+            {"ওয়াজ", "বাংলা ওয়াজ"},
+            {"খবর", "বাংলাদেশ খবর"},
+            {"সিনেমা", "বাংলা সিনেমা"},
+            {"খেলা", "ক্রিকেট খেলা"},
+    };
+    private static final int[] AVATAR_COLORS = {
+            0xFF7c3aed, 0xFF0891b2, 0xFFdb2777,
+            0xFFf97316, 0xFF16a34a, 0xFF2563eb,
+    };
+
+    private View ytPageView;
+    private LinearLayout ytFeed;
     private TextView ytStatus;
+    private EditText ytInput;
+    private final Map<String, Button> ytChipButtons = new HashMap<>();
+    private String ytActiveChip = "সব";
+    private String ytCurrentQuery = YT_FEED_QUERY;
+    private int ytSearchSeq = 0;
+    private boolean ytHasResults = false;
+    private Runnable ytDebounce;
+    private boolean ytSuppressWatcher = false;
+    private LinearLayout ytSuggestBox;
+    private int ytSuggestSeq = 0;
 
-    private void showYoutube() {
-        LinearLayout page = column();
-        page.addView(tv("▶ YouTube", 20, C_TEXT, true));
-        page.addView(tv("sign-in লাগবে না — খুঁজুন, চালান, Download করুন।", 12, C_MUTED, false));
-
-        // Search box
-        LinearLayout searchRow = new LinearLayout(this);
-        searchRow.setOrientation(LinearLayout.HORIZONTAL);
-        EditText input = new EditText(this);
-        input.setHint("ভিডিওর নাম লিখুন…");
-        input.setHintTextColor(C_MUTED);
-        input.setTextColor(C_TEXT);
-        input.setSingleLine(true);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        input.setBackground(rounded(C_CARD, 14));
-        input.setPadding(dp(14), dp(12), dp(14), dp(12));
-        searchRow.addView(input, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button go = btn("🔍 খুঁজুন", Color.parseColor("#dc2626"), C_TEXT);
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        goLp.setMargins(dp(8), 0, 0, 0);
-        searchRow.addView(go, goLp);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(0, dp(12), 0, 0);
-        page.addView(searchRow, rowLp);
-
-        Runnable doSearch = () -> {
-            String q = input.getText().toString().trim();
-            if (q.isEmpty()) { toast("আগে ভিডিওর নাম লিখুন"); return; }
-            searchYoutube(q);
-        };
-        go.setOnClickListener(v -> doSearch.run());
-        input.setOnEditorActionListener((v, actionId, event) -> {
-            doSearch.run();
-            return true;
+    /** Prefetch the default feed at app start so the tab opens instantly. */
+    private void prefetchYoutubeFeed() {
+        bg.execute(() -> {
+            try {
+                long age = InfoFetcher.searchCacheAgeMs(this, YT_FEED_QUERY);
+                if (age >= 0 && age < 6 * 60 * 60 * 1000L) return;
+                InfoFetcher.searchYoutube(this, YT_FEED_QUERY, 10);
+            } catch (Exception ignored) {}
         });
-
-        // Category shortcut chips (preset searches; no API key needed)
-        page.addView(sectionTitle("তাড়াতাড়ি খুঁজুন"));
-        String[][] cats = {
-                {"সব", "বাংলাদেশ জনপ্রিয় ভিডিও"},
-                {"🎵 গান", "বাংলা গান"},
-                {"🕌 ওয়াজ", "বাংলা ওয়াজ"},
-                {"📰 খবর", "বাংলাদেশ খবর"},
-                {"🎬 সিনেমা", "বাংলা সিনেমা"},
-                {"⚽ খেলা", "ক্রিকেট খেলা"},
-        };
-        LinearLayout chipRow = null;
-        for (int i = 0; i < cats.length; i++) {
-            if (i % 3 == 0) {
-                chipRow = new LinearLayout(this);
-                chipRow.setOrientation(LinearLayout.HORIZONTAL);
-                page.addView(chipRow);
-            }
-            String[] c = cats[i];
-            Button chip = btn(c[0], C_CARD, C_TEXT);
-            chip.setTextSize(12.5f);
-            chip.setSingleLine(true);
-            chip.setOnClickListener(v -> {
-                input.setText(c[1]);
-                searchYoutube(c[1]);
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
-            chipRow.addView(chip, lp);
-        }
-
-        // Recent searches
-        List<String> recent = Store.recentSearches();
-        if (!recent.isEmpty()) {
-            page.addView(sectionTitle("আগে খুঁজেছেন"));
-            LinearLayout recentRow = null;
-            for (int i = 0; i < recent.size(); i++) {
-                if (i % 2 == 0) {
-                    recentRow = new LinearLayout(this);
-                    recentRow.setOrientation(LinearLayout.HORIZONTAL);
-                    page.addView(recentRow);
-                }
-                String q = recent.get(i);
-                Button chip = btn("↺ " + q, C_CARD2, C_MUTED);
-                chip.setTextSize(12);
-                chip.setSingleLine(true);
-                chip.setEllipsize(TextUtils.TruncateAt.END);
-                chip.setOnClickListener(v -> {
-                    input.setText(q);
-                    searchYoutube(q);
-                });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
-                recentRow.addView(chip, lp);
-            }
-        }
-
-        page.addView(sectionTitle("ফলাফল"));
-        ytStatus = tv("উপরে নাম লিখে খুঁজুন, অথবা গান/ওয়াজ/খবর chip চাপুন।",
-                13, C_MUTED, false);
-        page.addView(ytStatus);
-        ytResults = column();
-        page.addView(ytResults);
-
-        // Honest sign-in note (Google blocks sign-in inside other apps)
-        TextView note = tv("ℹ Google/YouTube sign-in এই app-এ করা যাবে না — "
-                + "Google নিজেই অন্য app-এর ভিতরে sign-in বন্ধ রেখেছে, আর "
-                + "password দেওয়াও নিরাপদ নয়। তাই subscription list আসবে না। "
-                + "তবে sign-in ছাড়াই search, ভিডিও চালানো আর download — সব চলবে।",
-                12, C_MUTED, false);
-        note.setBackground(rounded(C_CARD, 14));
-        note.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        noteLp.setMargins(0, dp(16), 0, 0);
-        page.addView(note, noteLp);
-
-        showScreen(scroll(page), "youtube");
     }
 
+    private void showYoutube() {
+        if (ytPageView != null) {
+            // Reuse the built page: feed + scroll position stay, instant.
+            if (ytPageView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) ytPageView.getParent()).removeView(ytPageView);
+            }
+            showScreen(ytPageView, "youtube");
+            return;
+        }
+
+        LinearLayout page = column();
+        page.setBackgroundColor(YT_BG);
+        page.setPadding(0, dp(4), 0, dp(20));
+
+        // Header: ▶ YouTube + search pill (YouTube-app style)
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(10), dp(12), dp(6));
+        TextView logo = tv("▶", 20, Color.parseColor("#ff0000"), true);
+        header.addView(logo);
+        TextView logoText = tv(" YouTube", 19, C_TEXT, true);
+        header.addView(logoText);
+
+        LinearLayout searchPill = new LinearLayout(this);
+        searchPill.setOrientation(LinearLayout.HORIZONTAL);
+        searchPill.setGravity(Gravity.CENTER_VERTICAL);
+        searchPill.setBackground(Ui.rounded(this, YT_CHIP, 99));
+        searchPill.setPadding(dp(14), dp(2), dp(6), dp(2));
+        ytInput = new EditText(this);
+        ytInput.setHint("খুঁজুন…");
+        ytInput.setHintTextColor(YT_MUTED);
+        ytInput.setTextColor(C_TEXT);
+        ytInput.setSingleLine(true);
+        ytInput.setTextSize(14);
+        ytInput.setBackgroundColor(Color.TRANSPARENT);
+        ytInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchPill.addView(ytInput, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView searchIcon = tv("🔍", 15, C_TEXT, false);
+        searchIcon.setPadding(dp(6), dp(6), dp(8), dp(6));
+        searchIcon.setClickable(true);
+        searchIcon.setOnClickListener(v -> submitYtSearch());
+        searchPill.addView(searchIcon);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pillLp.setMargins(dp(14), 0, 0, 0);
+        header.addView(searchPill, pillLp);
+        page.addView(header);
+        ytSuggestBox = column();
+        ytSuggestBox.setBackgroundColor(YT_BG);
+        ytSuggestBox.setVisibility(View.GONE);
+        page.addView(ytSuggestBox);
+
+        // Search-as-you-type: 400ms debounce, old search cancelled.
+        ytInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (ytSuppressWatcher) return;
+                if (ytDebounce != null) handler.removeCallbacks(ytDebounce);
+                String q = s.toString().trim();
+                // YouTube-style: suggestions appear while typing.
+                ytDebounce = () -> loadYtSuggestions(q);
+                handler.postDelayed(ytDebounce, 150);
+            }
+        });
+        ytInput.setOnEditorActionListener((v, actionId, event) -> {
+            submitYtSearch();
+            return true;
+        });
+        ytInput.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) {
+                loadYtSuggestions(ytInput.getText().toString().trim());
+            }
+        });
+
+        // Chips row (horizontal scroll, YouTube style)
+        android.widget.HorizontalScrollView chipScroll =
+                new android.widget.HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setPadding(dp(12), dp(6), dp(12), dp(10));
+        for (String[] cat : YT_CATS) {
+            Button chip = btn(cat[0], YT_CHIP, C_TEXT);
+            chip.setTextSize(13);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+            chip.setOnClickListener(v -> {
+                ytActiveChip = cat[0];
+                refreshYtChips();
+                if (ytInput != null) {
+                    ytSuppressWatcher = true;
+                    ytInput.setText("");
+                    ytSuppressWatcher = false;
+                }
+                loadYtFeed(cat[1], true);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            chipRow.addView(chip, lp);
+            ytChipButtons.put(cat[0], chip);
+        }
+        chipScroll.addView(chipRow);
+        page.addView(chipScroll);
+        refreshYtChips();
+
+        ytStatus = tv("", 12, YT_MUTED, false);
+        ytStatus.setPadding(dp(16), 0, dp(16), dp(4));
+        page.addView(ytStatus);
+
+        ytFeed = column();
+        page.addView(ytFeed);
+
+        // Honest sign-in note, small at the bottom.
+        TextView note = tv("ℹ sign-in লাগবে না — Google অন্য app-এর ভিতরে sign-in "
+                + "বন্ধ রেখেছে, তাই subscription আসবে না। Search, চালানো আর "
+                + "download sign-in ছাড়াই চলবে।", 11.5f, YT_MUTED, false);
+        note.setPadding(dp(16), dp(16), dp(16), 0);
+        page.addView(note);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(YT_BG);
+        sv.addView(page);
+        ytPageView = sv;
+        showScreen(sv, "youtube");
+
+        // Instant feed: cached first, refresh behind it.
+        loadYtFeed(YT_FEED_QUERY, false);
+    }
+
+    private String ytChipQuery(String chipLabel) {
+        for (String[] cat : YT_CATS) if (cat[0].equals(chipLabel)) return cat[1];
+        return YT_FEED_QUERY;
+    }
+
+    private void refreshYtChips() {
+        for (Map.Entry<String, Button> e : ytChipButtons.entrySet()) {
+            boolean sel = e.getKey().equals(ytActiveChip);
+            e.getValue().setBackground(Ui.rounded(this,
+                    sel ? Color.WHITE : YT_CHIP, 9));
+            e.getValue().setTextColor(sel ? Color.BLACK : C_TEXT);
+        }
+    }
+
+    private void submitYtSearch() {
+        String q = ytInput == null ? "" : ytInput.getText().toString().trim();
+        if (q.isEmpty()) {
+            toast("আগে ভিডিওর নাম লিখুন");
+            return;
+        }
+        hideYtSuggestions();
+        Store.addRecentSearch(q);
+        loadYtFeed(q, true);
+    }
+
+    // ---------------- search suggestions (YouTube-style) ----------------
+    private void hideYtSuggestions() {
+        ytSuggestSeq++;
+        if (ytSuggestBox != null) ytSuggestBox.setVisibility(View.GONE);
+    }
+
+    private void loadYtSuggestions(String q) {
+        final int seq = ++ytSuggestSeq;
+        java.util.List<String> recent = new java.util.ArrayList<>();
+        for (String r : Store.recentSearches()) {
+            if (q.isEmpty() || r.toLowerCase().contains(q.toLowerCase())) {
+                recent.add(r);
+            }
+        }
+        renderYtSuggestions(recent, null);
+        if (q.isEmpty()) return;
+        bg.execute(() -> {
+            try {
+                java.util.List<String> sug = InfoFetcher.suggest(q);
+                ui(() -> {
+                    if (seq == ytSuggestSeq) {
+                        renderYtSuggestions(recent, sug);
+                    }
+                });
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void renderYtSuggestions(java.util.List<String> recent,
+                                     java.util.List<String> sug) {
+        if (ytSuggestBox == null) return;
+        ytSuggestBox.removeAllViews();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int shown = 0;
+        for (String r : recent) {
+            if (shown >= 4 || !seen.add(r.toLowerCase())) continue;
+            ytSuggestBox.addView(ytSuggestRow("🕐  " + r, r));
+            shown++;
+        }
+        if (sug != null) {
+            for (String t : sug) {
+                if (shown >= 10 || !seen.add(t.toLowerCase())) continue;
+                ytSuggestBox.addView(ytSuggestRow("🔎  " + t, t));
+                shown++;
+            }
+        }
+        ytSuggestBox.setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private View ytSuggestRow(String label, String query) {
+        TextView row = tv(label, 15, C_TEXT, false);
+        row.setSingleLine(true);
+        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.setPadding(dp(18), dp(12), dp(18), dp(12));
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            hideYtSuggestions();
+            ytSuppressWatcher = true;
+            ytInput.setText(query);
+            ytInput.setSelection(query.length());
+            ytSuppressWatcher = false;
+            Store.addRecentSearch(query);
+            loadYtFeed(query, true);
+        });
+        return row;
+    }
+
+    /** Home search box / recent chips land here. */
     private void searchYoutube(String query) {
+        if (ytInput != null) {
+            ytSuppressWatcher = true;
+            ytInput.setText(query);
+            ytSuppressWatcher = false;
+        }
         Store.addRecentSearch(query);
-        if (ytStatus != null) ytStatus.setText("\"" + query + "\" খোঁজা হচ্ছে…");
-        if (ytResults != null) ytResults.removeAllViews();
+        loadYtFeed(query, true);
+    }
+
+    /**
+     * Instant feed/search: cached results render immediately, fresh
+     * results replace them when they arrive. Skeleton only when there
+     * is nothing to show yet; old results stay during a new search.
+     */
+    private void loadYtFeed(String query, boolean recordRecent) {
+        ytCurrentQuery = query;
+        final int seq = ++ytSearchSeq;
+        InfoFetcher.cancelSearch();
+
+        List<InfoFetcher.SearchResult> cached =
+                InfoFetcher.cachedSearch(this, query);
+        if (cached != null && !cached.isEmpty()) {
+            renderYtResults(cached);
+            ytStatus.setText("");
+        } else if (!ytHasResults) {
+            renderYtSkeleton();
+            ytStatus.setText("ভিডিও আনা হচ্ছে…");
+        } else {
+            ytStatus.setText("\"" + query + "\" খোঁজা হচ্ছে…");
+        }
+
         bg.execute(() -> {
             try {
                 List<InfoFetcher.SearchResult> results =
-                        InfoFetcher.searchYoutube(this, query, 20);
+                        InfoFetcher.searchYoutube(this, query, 10);
                 ui(() -> {
-                    if (!"youtube".equals(currentTab) || ytResults == null) return;
-                    ytStatus.setText(results.isEmpty()
-                            ? "কিছু পাওয়া যায়নি। অন্য নাম দিয়ে খুঁজুন।"
-                            : results.size() + "টা ভিডিও পাওয়া গেছে");
-                    ytResults.removeAllViews();
-                    for (InfoFetcher.SearchResult r : results) {
-                        ytResults.addView(ytResultRow(r));
+                    if (seq != ytSearchSeq) return; // newer search won
+                    if (!results.isEmpty()) {
+                        renderYtResults(results);
+                        ytStatus.setText("");
+                    } else if (cached == null || cached.isEmpty()) {
+                        ytFeed.removeAllViews();
+                        ytHasResults = false;
+                        ytStatus.setText("কিছু পাওয়া যায়নি। অন্য নাম দিয়ে খুঁজুন।");
                     }
                 });
             } catch (Exception e) {
                 String raw = String.valueOf(e.getMessage());
                 ui(() -> {
-                    if (ytStatus != null) ytStatus.setText(Errors.friendly(raw));
+                    if (seq != ytSearchSeq) return;
+                    if (cached != null && !cached.isEmpty()) {
+                        ytStatus.setText(""); // cached feed stays, no scary error
+                    } else if (!ytHasResults) {
+                        ytFeed.removeAllViews();
+                        ytStatus.setText(Errors.friendly(raw));
+                    } else {
+                        ytStatus.setText(Errors.friendly(raw));
+                    }
                 });
             }
         });
     }
 
-    private View ytResultRow(InfoFetcher.SearchResult r) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setBackground(rounded(C_CARD, 16));
-        row.setPadding(dp(10), dp(10), dp(10), dp(10));
-        row.setClickable(true);
-        row.setOnClickListener(v -> openPopup(r.url()));
+    private void renderYtResults(List<InfoFetcher.SearchResult> results) {
+        if (ytFeed == null) return;
+        ytFeed.removeAllViews();
+        for (InfoFetcher.SearchResult r : results) ytFeed.addView(ytCard(r));
+        ytHasResults = !results.isEmpty();
+        InfoFetcher.prefetchStreams(results, 8);
+    }
+
+    private void renderYtSkeleton() {
+        if (ytFeed == null) return;
+        ytFeed.removeAllViews();
+        for (int i = 0; i < 3; i++) {
+            LinearLayout card = column();
+            View thumb = new View(this);
+            thumb.setBackgroundColor(Color.parseColor("#1c1c1c"));
+            int w = getResources().getDisplayMetrics().widthPixels;
+            card.addView(thumb, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, w * 9 / 16));
+            LinearLayout meta = new LinearLayout(this);
+            meta.setOrientation(LinearLayout.HORIZONTAL);
+            meta.setPadding(dp(14), dp(12), dp(14), dp(18));
+            View ava = new View(this);
+            ava.setBackground(Ui.rounded(this, Color.parseColor("#242424"), 99));
+            meta.addView(ava, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            LinearLayout lines = column();
+            lines.setPadding(dp(12), dp(2), 0, 0);
+            View l1 = new View(this);
+            l1.setBackground(Ui.rounded(this, Color.parseColor("#242424"), 7));
+            lines.addView(l1, new LinearLayout.LayoutParams(dp(230), dp(14)));
+            View l2 = new View(this);
+            l2.setBackground(Ui.rounded(this, Color.parseColor("#242424"), 7));
+            LinearLayout.LayoutParams l2lp = new LinearLayout.LayoutParams(dp(140), dp(12));
+            l2lp.setMargins(0, dp(8), 0, 0);
+            lines.addView(l2, l2lp);
+            meta.addView(lines);
+            card.addView(meta);
+            ytFeed.addView(card);
+        }
+    }
+
+    /** YouTube-app card: big thumbnail, channel avatar+name, green ↓. */
+    private View ytCard(InfoFetcher.SearchResult r) {
+        LinearLayout card = column();
+        card.setBackgroundColor(YT_BG);
+        card.setClickable(true);
+        card.setOnClickListener(v -> streamPlay(r));
+        card.setOnLongClickListener(v -> {
+            showYtCardMenu(r);
+            return true;
+        });
 
         FrameLayout thumbWrap = new FrameLayout(this);
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumb.setBackground(rounded(C_CARD2, 12));
-        thumbWrap.addView(thumb, new FrameLayout.LayoutParams(dp(112), dp(64)));
+        thumb.setBackgroundColor(Color.parseColor("#1c1c1c"));
+        int w = getResources().getDisplayMetrics().widthPixels;
+        thumbWrap.addView(thumb, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, w * 9 / 16));
         if (r.durationSec > 0) {
-            TextView dur = tv(FormatUtil.humanDuration(r.durationSec), 10, C_TEXT, true);
-            dur.setBackground(rounded(Color.argb(190, 0, 0, 0), 6));
-            dur.setPadding(dp(5), dp(1), dp(5), dp(1));
+            TextView dur = tv(FormatUtil.humanDuration(r.durationSec), 12, C_TEXT, true);
+            dur.setBackground(Ui.rounded(this, Color.argb(200, 0, 0, 0), 6));
+            dur.setPadding(dp(6), dp(2), dp(6), dp(2));
             FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
             dlp.gravity = Gravity.BOTTOM | Gravity.END;
-            dlp.setMargins(0, 0, dp(4), dp(4));
+            dlp.setMargins(0, 0, dp(10), dp(10));
             thumbWrap.addView(dur, dlp);
         }
-        row.addView(thumbWrap);
+        card.addView(thumbWrap);
         loadThumbnail(r.thumbnail, thumb);
 
-        LinearLayout texts = column();
-        texts.setPadding(dp(12), 0, 0, 0);
-        TextView name = tv(r.title, 13, C_TEXT, true);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(name);
-        if (!TextUtils.isEmpty(r.channel)) {
-            texts.addView(tv(r.channel, 11, C_MUTED, false));
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.HORIZONTAL);
+        meta.setPadding(dp(14), dp(12), dp(8), dp(20));
+
+        FrameLayout avatarWrap = new FrameLayout(this);
+        TextView avatar = tv(YtFormat.channelInitial(r.channel), 17, C_TEXT, true);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(Ui.rounded(this,
+                AVATAR_COLORS[YtFormat.channelColorIndex(r.channel)], 99));
+        avatarWrap.addView(avatar, new FrameLayout.LayoutParams(dp(42), dp(42)));
+        ImageView avatarImg = new ImageView(this);
+        avatarImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatarWrap.addView(avatarImg,
+                new FrameLayout.LayoutParams(dp(42), dp(42)));
+        if (r.avatarUrl != null && !r.avatarUrl.isEmpty()) {
+            loadAvatar(r.avatarUrl, avatarImg);
         }
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button play = btn("▶ চালান", Color.parseColor("#dc2626"), C_TEXT);
-        play.setTextSize(12);
-        play.setOnClickListener(v -> streamPlay(r));
-        actions.addView(play);
-        Button dl = btn("↓ Download", C_VIOLET, C_TEXT);
-        dl.setTextSize(12);
-        dl.setOnClickListener(v -> openPopup(r.url()));
-        actions.addView(dl);
-        texts.addView(actions);
-        row.addView(texts, new LinearLayout.LayoutParams(0,
+        meta.addView(avatarWrap, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout texts = column();
+        texts.setPadding(dp(12), 0, dp(4), 0);
+        TextView title = tv(r.title, 15, C_TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(title);
+        String sub = YtFormat.subLine(r.channel, r.viewCount, r.timestampSec,
+                System.currentTimeMillis());
+        if (!sub.isEmpty()) {
+            TextView subView = tv(sub, 13, YT_MUTED, false);
+            subView.setMaxLines(1);
+            subView.setEllipsize(TextUtils.TruncateAt.END);
+            subView.setPadding(0, dp(3), 0, 0);
+            texts.addView(subView);
+        }
+        meta.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(4), 0, dp(4));
-        row.setLayoutParams(lp);
-        return row;
+        TextView dl = tv("↓", 19, Color.parseColor("#052e16"), true);
+        dl.setGravity(Gravity.CENTER);
+        dl.setBackground(Ui.rounded(this, YT_GREEN, 99));
+        dl.setClickable(true);
+        dl.setOnClickListener(v -> openPopup(r.url()));
+        meta.addView(dl, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        TextView dots = tv("⋮", 18, C_TEXT, true);
+        dots.setGravity(Gravity.CENTER);
+        dots.setClickable(true);
+        dots.setOnClickListener(v -> showYtCardMenu(r));
+        meta.addView(dots, new LinearLayout.LayoutParams(dp(32), dp(42)));
+
+        card.addView(meta);
+        return card;
     }
 
-    /** Stream-play a YouTube result in the inbuilt player (no download). */
+    private void showYtCardMenu(InfoFetcher.SearchResult r) {
+        String[] items = {"▶ চালান", "↓ Download", "Link copy করুন", "Share করুন"};
+        new AlertDialog.Builder(this)
+                .setTitle(r.title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) streamPlay(r);
+                    else if (which == 1) openPopup(r.url());
+                    else if (which == 2) {
+                        ClipboardManager cm = (ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(
+                                ClipData.newPlainText("link", r.url()));
+                        toast("Link copy হয়েছে ✓");
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_SEND);
+                        i.setType("text/plain");
+                        i.putExtra(Intent.EXTRA_TEXT, r.title + "\n" + r.url());
+                        startActivity(Intent.createChooser(i, "Share করুন"));
+                    }
+                })
+                .show();
+    }
+
+    /** Tap = play: player opens instantly, stream resolves inside it. */
     private void streamPlay(InfoFetcher.SearchResult r) {
-        toast("ভিডিও চালু হচ্ছে…");
-        bg.execute(() -> {
-            try {
-                String stream = InfoFetcher.streamUrl(this, r.url());
-                ui(() -> {
-                    java.util.ArrayList<String> uris = new java.util.ArrayList<>();
-                    uris.add(stream);
-                    java.util.ArrayList<String> titles = new java.util.ArrayList<>();
-                    titles.add(r.title);
-                    java.util.ArrayList<String> thumbs = new java.util.ArrayList<>();
-                    thumbs.add(r.thumbnail == null ? "" : r.thumbnail);
-                    Intent i = new Intent(this, PlayerActivity.class);
-                    i.putStringArrayListExtra(PlayerActivity.EXTRA_URIS, uris);
-                    i.putStringArrayListExtra(PlayerActivity.EXTRA_TITLES, titles);
-                    i.putStringArrayListExtra(PlayerActivity.EXTRA_THUMBS, thumbs);
-                    i.putExtra(PlayerActivity.EXTRA_INDEX, 0);
-                    i.putExtra(PlayerActivity.EXTRA_AUDIO, false);
-                    startActivity(i);
-                });
-            } catch (Exception e) {
-                String raw = String.valueOf(e.getMessage());
-                ui(() -> toast("চালানো যায়নি: " + Errors.friendly(raw)
-                        + " Download করে দেখুন।"));
-            }
-        });
+        java.util.ArrayList<String> titles = new java.util.ArrayList<>();
+        titles.add(r.title);
+        java.util.ArrayList<String> thumbs = new java.util.ArrayList<>();
+        thumbs.add(r.thumbnail == null ? "" : r.thumbnail);
+        Intent i = new Intent(this, PlayerActivity.class);
+        i.putExtra(PlayerActivity.EXTRA_PAGE_URL, r.url());
+        i.putExtra(PlayerActivity.EXTRA_CHANNEL, r.channel);
+        i.putStringArrayListExtra(PlayerActivity.EXTRA_TITLES, titles);
+        i.putStringArrayListExtra(PlayerActivity.EXTRA_THUMBS, thumbs);
+        i.putExtra(PlayerActivity.EXTRA_AUDIO, false);
+        startActivity(i);
     }
 
     // ---------------- Library (আমার ভিডিও) ----------------
@@ -1003,7 +1269,9 @@ public class MainActivity extends Activity {
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setPadding(0, dp(8), 0, 0);
         card.addView(name);
-        card.addView(tv(item.ext().toUpperCase() + " • "
+        String libChannel = Store.libraryChannel(item.name);
+        card.addView(tv((libChannel.isEmpty() ? "" : libChannel + " • ")
+                + item.ext().toUpperCase() + " • "
                 + FormatUtil.humanSize(item.size), 11, C_MUTED, false));
 
         LinearLayout actions = new LinearLayout(this);
@@ -1225,6 +1493,8 @@ public class MainActivity extends Activity {
             default: statusBn = "বাতিল";
         }
         StringBuilder sub = new StringBuilder();
+        if (job.channel != null && !job.channel.trim().isEmpty())
+            sub.append(job.channel.trim()).append(" • ");
         sub.append(job.formatLabel).append(" • ").append(statusBn);
         if (Job.RUNNING.equals(job.status) || Job.PAUSED.equals(job.status)) {
             sub.append(" • ").append(String.format(Locale.US, "%.0f%%", job.progress));
@@ -1601,27 +1871,147 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Thumbnail with memory LRU + disk cache, decoded off the UI thread
+     * at card size. Repeat views (feed reopen, scroll back) are instant
+     * and cost no data.
+     */
+    /** Real channel logo, circle-cropped; initial stays as fallback. */
+    private void loadAvatar(String url, ImageView view) {
+        view.setTag(url);
+        Bitmap cached = thumbCache.get("c:" + url);
+        if (cached != null) { view.setImageBitmap(cached); return; }
+        thumbBg.execute(() -> {
+            try {
+                java.io.File f = thumbFile(url);
+                Bitmap bmp = f.exists()
+                        ? decodeSampled(f.getAbsolutePath(), 176) : null;
+                if (bmp == null) {
+                    HttpURLConnection conn = (HttpURLConnection)
+                            new URL(url).openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    try (InputStream in = conn.getInputStream();
+                         java.io.ByteArrayOutputStream bos =
+                                 new java.io.ByteArrayOutputStream()) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                        byte[] bytes = bos.toByteArray();
+                        f.getParentFile().mkdirs();
+                        try (java.io.FileOutputStream out =
+                                     new java.io.FileOutputStream(f)) {
+                            out.write(bytes);
+                        }
+                        bmp = BitmapFactory.decodeByteArray(
+                                bytes, 0, bytes.length);
+                    }
+                }
+                if (bmp == null) return;
+                int size = Math.min(bmp.getWidth(), bmp.getHeight());
+                Bitmap circle = Bitmap.createBitmap(size, size,
+                        Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas =
+                        new android.graphics.Canvas(circle);
+                android.graphics.Path path = new android.graphics.Path();
+                path.addCircle(size / 2f, size / 2f, size / 2f,
+                        android.graphics.Path.Direction.CW);
+                canvas.clipPath(path);
+                canvas.drawBitmap(bmp, new android.graphics.Rect(
+                        (bmp.getWidth() - size) / 2,
+                        (bmp.getHeight() - size) / 2,
+                        (bmp.getWidth() + size) / 2,
+                        (bmp.getHeight() + size) / 2),
+                        new android.graphics.Rect(0, 0, size, size),
+                        new android.graphics.Paint(
+                                android.graphics.Paint.ANTI_ALIAS_FLAG));
+                thumbCache.put("c:" + url, circle);
+                runOnUiThread(() -> {
+                    if (url.equals(view.getTag())) {
+                        view.setImageBitmap(circle);
+                    }
+                });
+            } catch (Exception ignored) {}
+        });
+    }
+
     private void loadThumbnail(String url, ImageView view) {
         if (TextUtils.isEmpty(url)) return;
+        view.setTag(url);
         Bitmap cached = thumbCache.get(url);
         if (cached != null) {
             view.setImageBitmap(cached);
             return;
         }
-        bg.execute(() -> {
+        thumbBg.execute(() -> {
+            Bitmap bmp = null;
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                try (InputStream in = conn.getInputStream()) {
-                    Bitmap bmp = BitmapFactory.decodeStream(in);
-                    if (bmp != null) {
-                        thumbCache.put(url, bmp);
-                        ui(() -> view.setImageBitmap(bmp));
+                java.io.File f = thumbFile(url);
+                if (f.exists()) {
+                    bmp = decodeSampled(f.getAbsolutePath(), 640);
+                }
+                if (bmp == null) {
+                    HttpURLConnection conn = (HttpURLConnection)
+                            new URL(url).openConnection();
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(10000);
+                    try (InputStream in = conn.getInputStream();
+                         java.io.ByteArrayOutputStream bos =
+                                 new java.io.ByteArrayOutputStream()) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                        byte[] bytes = bos.toByteArray();
+                        f.getParentFile().mkdirs();
+                        try (java.io.FileOutputStream out =
+                                     new java.io.FileOutputStream(f)) {
+                            out.write(bytes);
+                        }
+                        bmp = decodeSampled(bytes, 640);
                     }
                 }
             } catch (Exception ignored) {}
+            if (bmp != null) {
+                thumbCache.put(url, bmp);
+                Bitmap result = bmp;
+                ui(() -> {
+                    if (url.equals(view.getTag())) view.setImageBitmap(result);
+                });
+            }
         });
+    }
+
+    private java.io.File thumbFile(String url) throws Exception {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder name = new StringBuilder();
+        for (int i = 0; i < 12; i++) name.append(String.format("%02x", digest[i]));
+        return new java.io.File(new java.io.File(getCacheDir(), "thumbs"),
+                name + ".jpg");
+    }
+
+    private Bitmap decodeSampled(String path, int maxWidth) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sampleSize(bounds.outWidth, maxWidth);
+        return BitmapFactory.decodeFile(path, opts);
+    }
+
+    private Bitmap decodeSampled(byte[] bytes, int maxWidth) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sampleSize(bounds.outWidth, maxWidth);
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+    }
+
+    private int sampleSize(int width, int maxWidth) {
+        int sample = 1;
+        while (width / (sample * 2) >= maxWidth) sample *= 2;
+        return sample;
     }
 
     private TextView sectionTitle(String text) {

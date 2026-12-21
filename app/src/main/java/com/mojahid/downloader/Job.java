@@ -14,6 +14,7 @@ public class Job {
     public String id;
     public String url;
     public String title;
+    public String channel;        // channel/uploader name, when known
     public String thumbnail;
     public String formatLabel;   // e.g. "1080p MP4"
     public String selector;      // yt-dlp -f selector
@@ -43,6 +44,7 @@ public class Job {
         JSONObject j = new JSONObject();
         try {
             j.put("id", id); j.put("url", url); j.put("title", title);
+            j.put("channel", channel);
             j.put("thumbnail", thumbnail); j.put("formatLabel", formatLabel);
             j.put("selector", selector); j.put("ext", ext);
             j.put("audioOnly", audioOnly); j.put("expectedSize", expectedSize);
@@ -61,6 +63,7 @@ public class Job {
         job.id = j.optString("id");
         job.url = j.optString("url");
         job.title = j.optString("title");
+        job.channel = j.optString("channel", "");
         job.thumbnail = j.optString("thumbnail");
         job.formatLabel = j.optString("formatLabel");
         job.selector = j.optString("selector");

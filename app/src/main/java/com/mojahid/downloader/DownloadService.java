@@ -60,10 +60,16 @@ public class DownloadService extends Service {
     }
 
     public static Job newJob(String url, String title, String thumbnail, Fmt fmt) {
+        return newJob(url, title, thumbnail, fmt, "");
+    }
+
+    public static Job newJob(String url, String title, String thumbnail, Fmt fmt,
+                             String channel) {
         Job job = new Job();
         job.id = UUID.randomUUID().toString();
         job.url = url;
         job.title = title;
+        job.channel = channel == null ? "" : channel;
         job.thumbnail = thumbnail;
         job.formatLabel = fmt.label() + " " + (fmt.ext == null ? "" : fmt.ext.toUpperCase());
         job.selector = fmt.selector();
@@ -428,6 +434,8 @@ public class DownloadService extends Service {
         job.progress = 100f;
         job.status = Job.DONE;
         job.finishedAt = System.currentTimeMillis();
+        Store.init(this);
+        Store.putLibraryChannel(job.savedName, job.channel);
         deleteWorkDir(this, job.id);
         notifyDone(job, true);
     }

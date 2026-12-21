@@ -7,24 +7,7 @@ MP3/M4A audio), and it downloads at full internet speed.
 
 ## Features
 
-- **Popup share flow (v1.1)** — Share from YouTube/Facebook/TikTok/
-  Instagram/Telegram shows ONLY a premium bottom-sheet popup over the
-  video (thumbnail, title, 🎬 Video / 🎵 Audio sections, BEST/জনপ্রিয়
-  badges, green ↓ buttons). Tap a format → download starts in the
-  background and you are returned straight to the video. The full app
-  never opens. Paste/search box kept as backup.
-- **YouTube section (v1.1)** — search inside the app (yt-dlp `ytsearch`,
-  no API key), category chips (গান/ওয়াজ/খবর/সিনেমা/খেলা), recent
-  searches, tap a result for the format popup or ▶ to stream-play.
-  **No Google sign-in** (Google blocks sign-in in embedded WebViews and
-  the app never asks for passwords), so subscriptions/history are not
-  available — search + download work without sign-in.
-- **Home (v1.1)** — approved dark-navy design: gradient hero, white pill
-  search (keyword or link), platform icon row, "আজকের জনপ্রিয়" real
-  ytsearch cards (cached, honest offline message, never fake videos),
-  5-tab bottom nav (Home / YouTube / আমার ভিডিও / Download / Settings),
-  library 2-column grid with সব/Video/Audio filter chips, Download tab
-  with চলমান/লাইনে আছে/শেষ হয়েছে sections.
+- **Share-sheet flow** — no copy-paste needed (paste box kept as backup)
 - **Formats**: 144p up to 4K (whatever the source offers) + MP3/M4A audio,
   file size shown before download
 - **Turbo download**: aria2c multi-connection (4/8/16, default 8) +
@@ -38,25 +21,14 @@ MP3/M4A audio), and it downloads at full internet speed.
 - **Inbuilt MX-style player** (Media3): fullscreen, double-tap seek,
   swipe volume/brightness, playback speed 0.5x–2x, aspect-ratio toggle,
   next/previous, resume position, subtitle/audio track selection,
-  **lock button** (touches disabled, deliberate unlock),
-  **phone-lock background play** (lock the phone screen, audio keeps
-  playing with lock-screen/notification controls; Settings toggle
-  "Screen বন্ধ হলেও audio চলবে", default ON, battery guidance included),
-  **floating video** Picture-in-Picture (auto-enter + manual button,
-  Settings toggle),
+  **lock button** (touches disabled), **background/screen-off audio**
+  with media notification + lock-screen controls, Picture-in-Picture,
   shuffle/repeat, sleep timer
 - **In-app auto-update**: Update icon in the top bar + Settings button.
   Checks `version.json` on GitHub (auto-check throttled to 6h, badge when
   a new version exists), downloads the new APK with progress, verifies
   package + version, and opens the Android installer (one final
-  "Install" tap is an Android rule). **Split-parts hosting (v1.1+)**: the
-  APK is too big for a single GitHub file, so `version.json` lists
-  `apk_parts` (base64 text parts ≤10 MB each under `releases/v<ver>/`)
-  plus `apk_sha256`/`apk_size`; the updater downloads parts in order
-  with overall progress, stream-decodes them, and verifies SHA-256 +
-  package + versionCode before installing. `apk_url`/`apk_b64_url`
-  remain as fallbacks. Note: v1.0 could not use parts, so v1.1 was one
-  manual install; from v1.1 onward updates are automatic.
+  "Install" tap is an Android rule)
 - **Download engine update**: separate Settings button that updates the
   bundled yt-dlp extractors at runtime
 - Simple Bengali UI, dark colorful design, Logo 1 "M Arrow"
@@ -107,6 +79,9 @@ javac -encoding UTF-8 -d /tmp/test-classes \
   app/src/main/java/com/mojahid/downloader/Fmt.java \
   app/src/main/java/com/mojahid/downloader/FormatUtil.java \
   app/src/main/java/com/mojahid/downloader/Errors.java \
+  app/src/main/java/com/mojahid/downloader/PartsUtil.java \
+  app/src/main/java/com/mojahid/downloader/RetryPlan.java \
+  app/src/main/java/com/mojahid/downloader/YtFormat.java \
   tests/com/mojahid/downloader/Tests.java
 java -cp /tmp/test-classes com.mojahid.downloader.Tests
 ```
